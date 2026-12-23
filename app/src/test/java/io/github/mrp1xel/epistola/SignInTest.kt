@@ -73,6 +73,10 @@ class SignInTest {
         assertEquals("secret", signedIn(a, { _, _ -> error("jeton demandé") }) { it })
     }
 
+    @Test fun blockedAccountIsExplained() {
+        for (e in listOf("ERROR", "ServiceDisabled")) assertTrue("Protection Avancée" in DeviceAccounts.explainGoogle(e))
+    }
+
     @Test fun unregisteredBuildSuggestsAppPassword() {
         assertTrue("mot de passe d'application" in DeviceAccounts.explainGoogle("UNREGISTERED_ON_API_CONSOLE"))
     }

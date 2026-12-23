@@ -53,6 +53,8 @@ class DeviceAccounts(ctx: Context) : TokenSource {
             error == null -> "Google a refusé la connexion"
             // Google n'accepte que les applications dont la signature est déclarée dans sa console
             "UNREGISTERED_ON_API_CONSOLE" in error || "INVALID_CLIENT" in error.uppercase() -> "Google ne reconnaît pas cette version d'Epistola. Utilisez un mot de passe d'application"
+            // Android transmet « ERROR » quand Google répond ServiceDisabled
+            error == "ERROR" || "ServiceDisabled" in error -> "Google bloque l'accès à Gmail pour ce compte. C'est souvent dû à la Protection Avancée, ou à l'administrateur d'un compte professionnel"
             else -> "Google a refusé la connexion ($error)"
         }
     }
