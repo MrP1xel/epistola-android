@@ -155,6 +155,6 @@ Epistola n'existerait pas sans [Geary](https://gitlab.gnome.org/GNOME/geary), do
 
 ## Licence
 
-Epistola est distribuée sous **GNU LGPL, version 2.1 ou ultérieure**, la même licence que Geary. Le texte complet est dans [COPYING](COPYING). Vous pouvez utiliser, modifier et redistribuer l'application selon ses termes. Elle est fournie **sans aucune garantie**.
+Epistola est distribuée sous **GNU LGPL, version 2.1 ou ultérieure**, la même licence que Geary. Le texte complet est dans [LICENSE](LICENSE). Vous pouvez utiliser, modifier et redistribuer l'application selon ses termes. Elle est fournie **sans aucune garantie**.
 
 L'icône est une création originale, sous la même licence. Les composants tiers gardent leurs propres licences : voir [CREDITS.md](CREDITS.md), ou **Préférences > Licences** dans l'application.
