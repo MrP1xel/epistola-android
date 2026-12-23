@@ -15,9 +15,12 @@ import java.util.Date
 
 enum class Mode { NEW, REPLY, REPLY_ALL, FORWARD, DRAFT }
 
+/** Le message auquel on répond, tant qu'il n'est pas dans le corps. */
+class Quote(val head: String, val excerpt: String, val html: String)
+
 class Compose(
     val key: Long, account: Long, to: String = "", cc: String = "", bcc: String = "", subject: String = "", val html: String = "",
-    attachments: List<OutFile> = emptyList(), val inReplyTo: String? = null, val references: String = "", val draft: Msg? = null, val answered: Msg? = null, val mode: Mode = Mode.NEW,
+    attachments: List<OutFile> = emptyList(), val inReplyTo: String? = null, val references: String = "", val draft: Msg? = null, val answered: Msg? = null, val mode: Mode = Mode.NEW, val quote: Quote? = null,
 ) {
     var account by mutableLongStateOf(account)
     var to by mutableStateOf(to); var cc by mutableStateOf(cc); var bcc by mutableStateOf(bcc); var subject by mutableStateOf(subject)
@@ -36,10 +39,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     var source by mutableStateOf<Source?>(null); private set
     var filter by mutableStateOf(ListFilter.ALL); private set
     private var loaded by mutableStateOf<List<Conversation>>(emptyList())
+    var parcels by mutableStateOf(ParcelList()); private set
+    private val parcelStore = ParcelStore(db)
     var smartCounts by mutableStateOf<Map<String, Pair<Int, Int>>>(emptyMap()); private set
     /** Conversation ouverte, et gardée visible même si elle ne correspond plus au filtre. */
     var openKey by mutableStateOf<String?>(null); private set
     var thread by mutableStateOf<List<Msg>>(emptyList()); private set
+    /** Message précis demandé dans la conversation : il s'ouvre déplié. */
+    var focus by mutableStateOf<Long?>(null); private set
     val selection = mutableStateListOf<String>()
     var compose by mutableStateOf<Compose?>(null)
     var notice by mutableStateOf<Notice?>(null)
@@ -53,7 +60,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val folder get() = (source as? Source.InFolder)?.let { s -> folders.firstOrNull { it.id == s.id } }
     val merged get() = source !is Source.InFolder
     val title get() = when (val s = source) {
-        is Source.InFolder -> folder?.title ?: ""; Source.Unified -> "Tous les non lus"; is Source.Smart -> s.box.name; is Source.Search -> "Recherche"; null -> ""
+        is Source.InFolder -> folder?.title ?: ""; Source.Unified -> "Tous les non lus"; Source.Parcels -> "Colis"; is Source.Smart -> s.box.name; is Source.Search -> "Recherche"; null -> ""
     }
 
     init {
@@ -80,6 +87,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         show(r.second)
         if (changedSource) refresh(false)
         if (open != null) readThread(open)
+        parcels = withContext(Dispatchers.IO) { parcelStore.load() }
         smartCounts = withContext(Dispatchers.IO) { boxes.associate { it.name to db.counts(Source.Smart(it)) } }
     }
 
@@ -100,6 +108,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun select(s: Source, f: ListFilter = if (s == Source.Unified) ListFilter.UNREAD else ListFilter.ALL) {
         source = s; filter = f; selection.clear(); close()
+        folder?.let { home = it.acc }
         if (s !is Source.Search) search = ""
         viewModelScope.launch { val l = withContext(Dispatchers.IO) { db.conversations(s) }; if (source == s) { loaded = l; refresh(false) } }
     }
@@ -117,19 +126,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
     private var back: Source? = null
 
-    fun open(c: Conversation) {
-        pinned = c; openKey = c.key; thread = emptyList()
+    fun open(c: Conversation, message: Long? = null) {
+        pinned = c; openKey = c.key; thread = emptyList(); focus = message
         viewModelScope.launch {
             readThread(c.key)
             delay(1200)
             if (openKey == c.key) markRead(thread.filter { it.unread })
         }
     }
+    fun openParcel(e: Parcel.Entry) {
+        val c = loaded.firstOrNull { it.acc == e.acc && it.thread == e.thread }
+        if (c != null) open(c, e.id) else openMessage(e.id)
+    }
     fun openMessage(id: Long) = viewModelScope.launch {
         val m = withContext(Dispatchers.IO) { db.message(id) } ?: return@launch
-        val s = Source.InFolder(m.folder); source = s; filter = ListFilter.ALL
+        val s = Source.InFolder(m.folder); source = s; filter = ListFilter.ALL; home = m.acc; search = ""
         val l = withContext(Dispatchers.IO) { db.conversations(s) }
-        loaded = l; l.firstOrNull { it.acc == m.acc && it.thread == m.thread }?.let { open(it) }
+        loaded = l; l.firstOrNull { it.acc == m.acc && it.thread == m.thread }?.let { open(it, id) }
     }
     fun close() { openKey = null; thread = emptyList(); pinned = null }
 
@@ -141,6 +154,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (all) list.forEach { a -> launch { engine.syncAccount(a, true) } }
         }
     }
+    /** Compte affiché sur un téléphone, où l'on n'en voit qu'un à la fois. */
+    private var home by mutableStateOf<Long?>(null)
+    val homeAccount get() = accounts?.let { l -> l.firstOrNull { it.id == (folder?.acc ?: home) } ?: l.firstOrNull() }
+    fun goHome(a: Account? = homeAccount) { a?.let { roleFolder(it.id, Role.INBOX) }?.let { select(Source.InFolder(it.id)) } }
+    val unreadCount by derivedStateOf { folder?.unread ?: loaded.count { it.unread } }
+
+    fun createFolder(a: Account, name: String) = viewModelScope.launch {
+        notice = try { engine.createFolder(a, name); Notice("Dossier « $name » créé") } catch (e: Exception) { Notice("Création impossible : ${explain(e)}") }
+    }
+
     private var more: Job? = null
     fun loadMore() {
         val f = folder ?: return
@@ -205,7 +228,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // --- Rédaction ---
 
-    fun currentAccount(): Account? = accounts?.let { l -> l.firstOrNull { it.id == (thread.firstOrNull()?.acc ?: folder?.acc) } ?: l.firstOrNull() }
+    fun currentAccount(): Account? = accounts?.let { l -> l.firstOrNull { it.id == (thread.firstOrNull()?.acc ?: folder?.acc ?: home) } ?: l.firstOrNull() }
     private fun signature(a: Account?) = a?.signature?.takeIf { it.isNotBlank() }?.let { "<br><div>-- <br>${android.text.TextUtils.htmlEncode(it).replace("\n", "<br>")}</div>" } ?: ""
 
     fun newMail(to: String = "", subject: String = "", body: String = "", cc: String = "", files: List<Uri> = emptyList()) {
@@ -249,8 +272,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val to = if (sent) p.to else p.replyTo.ifBlank { m.from }
             val used = try { Mime.parseAddresses(to).map { it.address.lowercase() }.toSet() } catch (e: Exception) { emptySet() }
             val cc = if (mode == Mode.REPLY_ALL) listOf(if (sent) "" else p.to, p.cc).filter { it.isNotBlank() }.joinToString(", ") { others(it, mine + used) }.trim(',', ' ') else ""
-            val quote = "<br>${signature(a)}<br><div>Le ${date(m.date)}, ${esc(m.sender)} a écrit :</div><blockquote style=\"margin:0 0 0 .8ex;border-left:2px solid #ccc;padding-left:1ex\">$body</blockquote>"
-            compose = Compose(System.nanoTime(), a.id, to, cc, subject = prefix("Re", m.subject), html = quote, inReplyTo = p.messageId, references = p.references, answered = m, mode = mode)
+            val head = "Le ${date(m.date)}, ${m.sender} a écrit :"
+            val quote = Quote(head, m.preview.trim(), "<br><div>${esc(head)}</div><blockquote style=\"margin:0 0 0 .8ex;border-left:2px solid #ccc;padding-left:1ex\">$body</blockquote>")
+            compose = Compose(System.nanoTime(), a.id, to, cc, subject = prefix("Re", m.subject), html = "<br>${signature(a)}", inReplyTo = p.messageId, references = p.references, answered = m, mode = mode, quote = quote)
         } catch (e: Exception) { notice = Notice(explain(e)) }
     }
     private fun esc(s: String) = android.text.TextUtils.htmlEncode(s)

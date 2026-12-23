@@ -77,18 +77,29 @@ fun mailto(vm: MainViewModel, u: Uri) {
             Icon(Icons.Outlined.MailOutline, null, Modifier.size(72.dp), tint = MaterialTheme.colorScheme.outlineVariant)
             Text("Aucune conversation ouverte", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        else key(vm.openKey) {
-            val scroll = rememberScrollState()
-            val expanded = remember { mutableStateMapOf<Long, Boolean>() }
-            val start = remember(vm.thread.isEmpty()) { vm.thread.filter { it.unread }.map { it.id }.toSet() + setOfNotNull(vm.thread.lastOrNull()?.id) }
-            Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(start = 12.dp, end = 12.dp, bottom = 96.dp), Arrangement.spacedBy(10.dp)) {
-                for (m in vm.thread) key(m.id) { MessageCard(vm, m, expanded[m.id] ?: (m.id in start)) { expanded[m.id] = !(expanded[m.id] ?: (m.id in start)) } }
-            }
-        }
+        else Messages(vm, Modifier.fillMaxSize())
     }
 }
 
-@Composable private fun MessageCard(vm: MainViewModel, m: Msg, open: Boolean, toggle: () -> Unit) {
+/** Pastille ronde avec les initiales, ou le logo quand on l'a. */
+@Composable fun Avatar(name: String, address: String, size: androidx.compose.ui.unit.Dp, logo: android.graphics.Bitmap? = null) =
+    Box(Modifier.size(size).clip(CircleShape).background(ACCOUNT_COLORS[Math.floorMod(address.hashCode(), ACCOUNT_COLORS.size)]), contentAlignment = Alignment.Center) {
+        if (logo != null) Image(logo.asImageBitmap(), "Logo de l'expéditeur", Modifier.fillMaxSize())
+        else Text(name.split(" ").filter { it.firstOrNull()?.isLetterOrDigit() == true }.take(2).joinToString("") { it.take(1).uppercase() }.ifEmpty { "?" }, color = Color.White, fontWeight = FontWeight.Bold,
+            style = if (size < 36.dp) MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodyMedium)
+    }
+
+/** Les messages d'une conversation : les non lus et le dernier sont dépliés. */
+@Composable fun Messages(vm: MainViewModel, modifier: Modifier, phone: Boolean = false, header: @Composable () -> Unit = {}) = key(vm.openKey) {
+    val expanded = remember { mutableStateMapOf<Long, Boolean>() }
+    val start = remember(vm.thread.isEmpty()) { vm.thread.filter { it.unread }.map { it.id }.toSet() + setOfNotNull(vm.focus?.takeIf { f -> vm.thread.any { it.id == f } } ?: vm.thread.lastOrNull()?.id) }
+    Column(modifier.verticalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, bottom = if (phone) 16.dp else 96.dp), Arrangement.spacedBy(10.dp)) {
+        header()
+        for (m in vm.thread) key(m.id) { MessageCard(vm, m, expanded[m.id] ?: (m.id in start), phone) { expanded[m.id] = !(expanded[m.id] ?: (m.id in start)) } }
+    }
+}
+
+@Composable private fun MessageCard(vm: MainViewModel, m: Msg, open: Boolean, phone: Boolean, toggle: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var mail by remember { mutableStateOf<ParsedMail?>(null) }
@@ -104,11 +115,7 @@ fun mailto(vm: MainViewModel, u: Uri) {
 
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surface).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))) {
         Row(Modifier.fillMaxWidth().clickable(onClick = toggle).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(42.dp).clip(CircleShape).background(ACCOUNT_COLORS[Math.floorMod(m.from.hashCode(), ACCOUNT_COLORS.size)]), contentAlignment = Alignment.Center) {
-                val l = logo
-                if (l != null) Image(l.asImageBitmap(), "Logo de l'expéditeur", Modifier.fillMaxSize())
-                else Text(m.sender.split(" ").filter { it.firstOrNull()?.isLetterOrDigit() == true }.take(2).joinToString("") { it.take(1).uppercase() }.ifEmpty { "?" }, color = Color.White, fontWeight = FontWeight.Bold)
-            }
+            Avatar(m.sender, m.from, 42.dp, logo)
             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                 Text(m.sender, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(if (open) m.from + (if (m.to.isNotBlank()) "  →  ${m.to}" else "") + (if (m.cc.isNotBlank()) "  Cc : ${m.cc}" else "") else m.preview.trim(), style = MaterialTheme.typography.bodySmall,
@@ -116,10 +123,11 @@ fun mailto(vm: MainViewModel, u: Uri) {
             }
             if (m.attachments) Icon(Icons.Outlined.AttachFile, "Pièce jointe", Modifier.size(18.dp))
             Text(shortDate(m.date), Modifier.padding(horizontal = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            IconButton({ vm.starMessage(m) }) { if (m.star) Icon(Icons.Filled.Star, "Retirer l'étoile", tint = STAR) else Icon(Icons.Outlined.StarOutline, "Suivre") }
+            if (phone && !open) Icon(Icons.Outlined.ChevronRight, "Déplier", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            else IconButton({ vm.starMessage(m) }) { if (m.star) Icon(Icons.Filled.Star, "Retirer l'étoile", tint = STAR) else Icon(Icons.Outlined.StarOutline, "Suivre") }
             if (open) {
                 if (m.role == Role.DRAFTS) IconButton({ vm.reply(m, Mode.DRAFT) }) { Icon(Icons.Outlined.Edit, "Modifier le brouillon") }
-                else IconButton({ vm.reply(m, Mode.REPLY) }) { Icon(Icons.AutoMirrored.Outlined.Reply, "Répondre") }
+                else if (!phone) IconButton({ vm.reply(m, Mode.REPLY) }) { Icon(Icons.AutoMirrored.Outlined.Reply, "Répondre") }
             }
         }
         if (!open) return@Column
@@ -148,7 +156,7 @@ fun mailto(vm: MainViewModel, u: Uri) {
             SaveButton(vm, m, a)
         }
         HeaderDetails(m, p)
-        if (m.role != Role.DRAFTS) Row(Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp), Arrangement.spacedBy(4.dp)) {
+        if (m.role != Role.DRAFTS && !phone) Row(Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp), Arrangement.spacedBy(4.dp)) {
             TextButton({ vm.reply(m, Mode.REPLY) }) { Icon(Icons.AutoMirrored.Outlined.Reply, null, Modifier.size(18.dp)); Text(" Répondre") }
             if ((m.to + "," + m.cc).count { it == '@' } > 1) TextButton({ vm.reply(m, Mode.REPLY_ALL) }) { Icon(Icons.AutoMirrored.Outlined.ReplyAll, null, Modifier.size(18.dp)); Text(" Répondre à tous") }
             TextButton({ vm.reply(m, Mode.FORWARD) }) { Icon(Icons.AutoMirrored.Outlined.Forward, null, Modifier.size(18.dp)); Text(" Transférer") }

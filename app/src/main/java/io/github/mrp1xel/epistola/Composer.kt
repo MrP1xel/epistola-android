@@ -38,6 +38,28 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 
+/** Le corps du message. L'email cité ne peut rien exécuter : aucune source de script n'est permise, seules nos commandes passent. */
+@SuppressLint("SetJavaScriptEnabled")
+@Composable fun Editor(c: Compose, html: String, phone: Boolean, modifier: Modifier, web: (WebView?) -> Unit, ready: (String) -> Unit) = AndroidView({ ctx ->
+    WebView(ctx).apply {
+        settings.apply { javaScriptEnabled = true; allowFileAccess = false; allowContentAccess = false; blockNetworkLoads = true }
+        // Le texte d'invite n'est pas dans le corps : il ne part jamais avec le message
+        val hint = phone && html.startsWith("<br>")
+        webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest) = true
+            override fun onPageFinished(v: WebView, u: String?) {
+                if (hint) v.evaluateJavascript("document.body.addEventListener('input',function(){document.body.removeAttribute('data-hint')},{once:true})", null)
+                v.evaluateJavascript("document.body.contentEditable=true;document.execCommand('styleWithCSS',false,true);document.body.innerHTML") { r -> try { ready(JSONArray("[$r]").getString(0)) } catch (_: Exception) {} }
+                if (c.mode == Mode.REPLY || c.mode == Mode.REPLY_ALL) { v.requestFocus(); v.evaluateJavascript("document.body.focus()", null) }
+            }
+        }
+        loadDataWithBaseURL(null, "<!DOCTYPE html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width'><meta http-equiv=Content-Security-Policy content=\"default-src 'none'; img-src data:; style-src 'unsafe-inline'\">" +
+            "<style>body{margin:0;padding:14px;min-height:${if (phone) "60" else "90"}vh;font:16px/1.5 sans-serif;color:#1d1d1f;outline:0;overflow-wrap:break-word}img{max-width:100%}" +
+            "body[data-hint]::before{content:attr(data-hint);position:absolute;color:#888;pointer-events:none}</style></head><body${if (hint) " data-hint=\"Écris ton message…\"" else ""}>$html</body></html>", "text/html", "utf-8", null)
+        web(this)
+    }
+}, modifier, onRelease = { web(null); it.destroy() })
+
 /** Nouvel email, dans une fenêtre centrée au-dessus de la boîte. */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable fun Composer(vm: MainViewModel, c: Compose) = key(c.key) {
@@ -91,22 +113,7 @@ import org.json.JSONArray
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 link?.let { l -> AlertDialog({ link = null }, { TextButton({ cmd("createLink", link); link = null }, enabled = l.length > 8) { Text("Ajouter") } }, dismissButton = { TextButton({ link = null }) { Text("Annuler") } },
                     title = { Text("Lien sur le texte sélectionné") }, text = { OutlinedTextField(l, { link = it }, singleLine = true) }) }
-                // L'email cité ne peut rien exécuter : aucune source de script n'est permise, seules nos commandes passent
-                AndroidView({ ctx ->
-                    WebView(ctx).apply {
-                        settings.apply { javaScriptEnabled = true; allowFileAccess = false; allowContentAccess = false; blockNetworkLoads = true }
-                        webViewClient = object : WebViewClient() {
-                            override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest) = true
-                            override fun onPageFinished(v: WebView, u: String?) {
-                                v.evaluateJavascript("document.body.contentEditable=true;document.execCommand('styleWithCSS',false,true);document.body.innerHTML") { r -> if (initial == null) initial = try { JSONArray("[$r]").getString(0) } catch (e: Exception) { null } }
-                                if (c.mode == Mode.REPLY || c.mode == Mode.REPLY_ALL) { v.requestFocus(); v.evaluateJavascript("document.body.focus()", null) }
-                            }
-                        }
-                        loadDataWithBaseURL(null, "<!DOCTYPE html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width'><meta http-equiv=Content-Security-Policy content=\"default-src 'none'; img-src data:; style-src 'unsafe-inline'\">" +
-                            "<style>body{margin:0;padding:14px;min-height:90vh;font:16px/1.5 sans-serif;color:#1d1d1f;outline:0;overflow-wrap:break-word}img{max-width:100%}</style></head><body>${c.html}</body></html>", "text/html", "utf-8", null)
-                        web = this
-                    }
-                }, Modifier.weight(1f).fillMaxWidth(), onRelease = { web = null; it.destroy() })
+                Editor(c, c.html + (c.quote?.html ?: ""), false, Modifier.weight(1f).fillMaxWidth(), { web = it }) { if (initial == null) initial = it }
             }
         }
     }

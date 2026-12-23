@@ -137,9 +137,15 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "epistola.db", null, 2) {
     private val from = "FROM messages m JOIN folders f ON f.id=m.folder WHERE m.hidden=0"
     private val searchable = "f.role NOT IN ('DRAFTS','JUNK','TRASH')"
 
+    // Un premier tri large : ParcelNotice vérifie ensuite le domaine exact et l'objet
+    private val parcelMail = "f.role NOT IN ('DRAFTS','JUNK','TRASH','SENT') AND m.date>CAST(? AS INTEGER) AND (" + ParcelNotice.domains.joinToString(" OR ") { "m.faddr LIKE '%$it'" } + ")"
+    fun parcelMails(since: Long) = query("SELECT $cols $from AND $parcelMail ORDER BY m.date", since, map = ::msg).distinctBy { it.acc to it.mid }
+    fun bodyText(id: Long) = query("SELECT nbody FROM messages WHERE id=?", id) { it.getString(0) ?: "" }.firstOrNull() ?: ""
+
     private fun sqlOf(s: Source): Pair<String, List<String>> = when (s) {
         is Source.InFolder -> "m.folder=${s.id}" to emptyList()
         Source.Unified -> "f.role='INBOX'" to emptyList()
+        Source.Parcels -> parcelMail to listOf("${System.currentTimeMillis() - ParcelStore.MAX_AGE}")
         is Source.Smart -> Query.toSql(s.box.query).let { "$searchable AND ${it.first}" to it.second }
         is Source.Search -> Query.toSql(s.query).let { "$searchable AND ${it.first}" to it.second }
     }

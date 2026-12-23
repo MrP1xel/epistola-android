@@ -77,7 +77,7 @@ import kotlinx.coroutines.launch
         } }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             (listOf("") + (Fonts.SUGGESTED + p.fontFamily).filter { it.isNotBlank() }.distinct()).forEach { f ->
-                FilterChip(p.fontFamily == f, { choose(f) }, { Text(f.ifBlank { "Police de la tablette" }) }, enabled = busy == null, trailingIcon = when {
+                FilterChip(p.fontFamily == f, { choose(f) }, { Text(f.ifBlank { "Police de l'appareil" }) }, enabled = busy == null, trailingIcon = when {
                     busy == f && f.isNotBlank() -> { { CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp) } }
                     f.isNotBlank() && !Fonts.installed(ctx.filesDir, f) -> { { Icon(Icons.Outlined.Download, "À télécharger", Modifier.size(16.dp)) } }
                     else -> null
@@ -89,7 +89,7 @@ import kotlinx.coroutines.launch
         }
         message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Taille : " + if (p.fontSize == 0) "celle de la tablette" else "${p.fontSize}", Modifier.weight(1f))
+            Text("Taille : " + if (p.fontSize == 0) "celle de l'appareil" else "${p.fontSize}", Modifier.weight(1f))
             IconButton({ p.fontSize = ((if (p.fontSize == 0) 14 else p.fontSize) - 1).coerceAtLeast(10) }) { Icon(Icons.Outlined.Remove, "Plus petit") }
             IconButton({ p.fontSize = ((if (p.fontSize == 0) 14 else p.fontSize) + 1).coerceAtMost(22) }) { Icon(Icons.Outlined.Add, "Plus grand") }
             TextButton({ p.fontSize = 0 }) { Text("Par défaut") }
@@ -193,7 +193,7 @@ private val providers = listOf(
             '@' !in chosen -> error = "« $chosen » n'est pas une adresse email. Choisissez un autre compte ou saisissez l'adresse."
             vm.accounts.orEmpty().any { it.email.equals(chosen, true) } -> error = "$chosen est déjà dans Epistola."
             type == DeviceAccounts.GOOGLE -> { email = chosen; picked = chosen; auth = type; scope.launch { save() } }
-            else -> { email = chosen; hint = "Adresse reprise de la tablette. Android ne transmet pas le mot de passe de ce compte : il reste à le saisir." }
+            else -> { email = chosen; hint = "Adresse reprise de l'appareil. Android ne transmet pas le mot de passe de ce compte : il reste à le saisir." }
         }
     }
     LaunchedEffect(domain, provider) {
@@ -207,8 +207,8 @@ private val providers = listOf(
             Image(painterResource(R.drawable.epistola_logo), null, Modifier.size(96.dp)); Text("Bienvenue dans Epistola", style = MaterialTheme.typography.headlineSmall)
         }
         if (a == null) {
-            Button({ try { choose.launch(ctx.app.deviceAccounts.chooser()) } catch (_: android.content.ActivityNotFoundException) { error = "Cette tablette ne propose pas de choisir un compte." } }, Modifier.fillMaxWidth(), enabled = !busy) {
-                Icon(Icons.Outlined.AccountCircle, null); Text("  Choisir un compte de la tablette")
+            Button({ try { choose.launch(ctx.app.deviceAccounts.chooser()) } catch (_: android.content.ActivityNotFoundException) { error = "Cet appareil ne propose pas de choisir un compte." } }, Modifier.fillMaxWidth(), enabled = !busy) {
+                Icon(Icons.Outlined.AccountCircle, null); Text("  Choisir un compte de l'appareil")
             }
             Text("Pour un compte Google, aucun mot de passe à saisir. Sinon, remplissez le formulaire :", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             hint?.let { Text(it) }
@@ -219,7 +219,7 @@ private val providers = listOf(
                 trailingIcon = if (secret) { { IconButton({ show = !show }) { Icon(if (show) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, if (show) "Masquer" else "Afficher") } } } else null)
         field("Votre nom", sender) { sender = it }
         field("Adresse email", email, KeyboardType.Email, fill = ContentType.EmailAddress) { email = it }
-        if (auth.isNotEmpty()) Text("Connexion par le compte Google de la tablette, sans mot de passe.") else provider?.help?.let { h -> Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primary.copy(alpha = .14f), RoundedCornerShape(8.dp)).padding(12.dp)) { Text(h); provider.url?.let { u -> TextButton({ openLink(ctx, vm, u) }) { Text("Créer ce mot de passe") } } } }
+        if (auth.isNotEmpty()) Text("Connexion par le compte Google de l'appareil, sans mot de passe.") else provider?.help?.let { h -> Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primary.copy(alpha = .14f), RoundedCornerShape(8.dp)).padding(12.dp)) { Text(h); provider.url?.let { u -> TextButton({ openLink(ctx, vm, u) }) { Text("Créer ce mot de passe") } } } }
         if (auth.isEmpty()) field("Mot de passe", password, KeyboardType.Password, true, fill = ContentType.Password) { password = it }
         TextButton({ advanced = !advanced }) { Icon(if (advanced) Icons.Outlined.ExpandMore else Icons.Outlined.ChevronRight, null); Text("Serveurs et options") }
         if (advanced) {
@@ -244,5 +244,5 @@ private val providers = listOf(
         }
     }
     if (remove && a != null) AlertDialog({ remove = false }, { TextButton({ remove = false; vm.removeAccount(a); close?.invoke() }) { Text("Retirer") } }, dismissButton = { TextButton({ remove = false }) { Text("Annuler") } },
-        title = { Text("Retirer « ${a.name} » ?") }, text = { Text("Les emails sont effacés de la tablette, pas du serveur.") })
+        title = { Text("Retirer « ${a.name} » ?") }, text = { Text("Les emails sont effacés de l'appareil, pas du serveur.") })
 }

@@ -2,9 +2,9 @@
 
 # Epistola
 
-**Un logiciel de messagerie libre pour tablettes Android**, inspiré de Geary. *Epistola* veut dire « la lettre » en latin.
+**Un logiciel de messagerie libre pour tablettes et téléphones Android**, inspiré de Geary. *Epistola* veut dire « la lettre » en latin.
 
-Epistola réunit vos comptes email dans une interface à trois panneaux : dossiers, conversations, lecture. Elle parle directement à votre fournisseur de messagerie (IMAP et SMTP), sans serveur intermédiaire, sans publicité et sans traceur.
+Epistola réunit vos comptes email dans une interface à trois panneaux sur tablette (dossiers, conversations, lecture), et à onglets sur téléphone. Elle parle directement à votre fournisseur de messagerie (IMAP et SMTP), sans serveur intermédiaire, sans publicité et sans traceur.
 
 **[Télécharger l'APK (version 1.0.0)](https://github.com/MrP1xel/epistola-android/releases/download/v1.0.0/epistola-1.0.0.apk)** · [Toutes les versions](https://github.com/MrP1xel/epistola-android/releases) · Android 8.0 ou plus récent · [Installer](#installer) · [Compiler soi-même](#compiler-lapk-soi-même) · [Confidentialité](PRIVACY.md)
 
@@ -14,24 +14,34 @@ Epistola réunit vos comptes email dans une interface à trois panneaux : dossie
 
 ## Fonctions
 
-- Trois panneaux redimensionnables, deux en portrait
-- Ajout d'un compte Google déjà présent sur la tablette, sans mot de passe
+- Sur tablette : trois panneaux redimensionnables, deux en portrait
+- Sur téléphone : un écran à la fois, avec les onglets Réception, Non lus, Suivis et Dossiers
+- [Suivi des colis](#suivi-des-colis) d'Amazon et des transporteurs, dans la liste et dans une boîte « Colis »
+- Ajout d'un compte Google déjà présent sur l'appareil, sans mot de passe
 - Plusieurs comptes IMAP, boîtes de réception réunies et boîtes intelligentes
 - Conversations, recherche (`from:`, `subject:`, `is:unread`…), brouillons et pièces jointes
 - Glisser pour archiver ou supprimer, avec annulation
 - Thèmes de couleurs, polices, couleurs de dossiers
 - Images distantes bloquées par défaut, désabonnement, logos des expéditeurs authentifiés
 
+### Suivi des colis
+
+Les emails de livraison affichent une pastille à la place de l'aperçu : l'état actuel du colis, le jour prévu et quatre traits pour les étapes (commandé, expédié, en livraison, livré).
+
+La boîte **Colis**, sous « Tous les non lus », réunit les colis de tous vos comptes, la prochaine livraison en premier. Touchez un colis pour ouvrir son dernier email, ou une étape pour ouvrir le sien. Les colis livrés, annulés ou sans nouvelles depuis 30 jours passent dans **Historique**, qui remonte à 120 jours.
+
+Sont reconnus : Amazon, Colissimo, La Poste, Chronopost, Mondial Relay, Relais Colis, Colis Privé, DPD, GLS, UPS, DHL, FedEx et TNT. Tout est lu dans les emails déjà téléchargés, sur votre appareil : Epistola ne contacte ni Amazon ni les transporteurs.
+
 ## Limites connues
 
 - Outlook, Hotmail et Microsoft 365 ne fonctionnent pas : ils exigent une connexion OAuth.
-- Yahoo et iCloud demandent un mot de passe d'application, et Gmail aussi si vous ne passez pas par le compte de la tablette.
+- Yahoo et iCloud demandent un mot de passe d'application, et Gmail aussi si vous ne passez pas par le compte de l'appareil.
 - La recherche porte sur les messages déjà téléchargés.
 - L'interface est en français uniquement.
 
 ## Installer
 
-1. Sur la tablette, ouvrez la page [Releases](https://github.com/MrP1xel/epistola-android/releases/latest) et touchez le fichier `.apk`, dans **Assets**.
+1. Sur l'appareil, ouvrez la page [Releases](https://github.com/MrP1xel/epistola-android/releases/latest) et touchez le fichier `.apk`, dans **Assets**.
 2. Ouvrez le fichier depuis **Téléchargements**.
 3. Android demande d'autoriser cette source : touchez **Paramètres**, activez l'autorisation, puis revenez en arrière.
 4. Touchez **Installer**. Vous pouvez ensuite retirer l'autorisation.
@@ -56,7 +66,7 @@ Sur les tablettes Xiaomi et Redmi, activez aussi **Installer via USB** dans les 
 
 ### Ajouter un compte
 
-**Choisir un compte de la tablette** ouvre la liste des comptes connus d'Android. Un compte Google se connecte sans mot de passe, après votre accord. Pour les autres, l'adresse et les serveurs connus sont remplis, mais Android ne transmet jamais le mot de passe : il reste à le saisir.
+**Choisir un compte de l'appareil** ouvre la liste des comptes connus d'Android. Un compte Google se connecte sans mot de passe, après votre accord. Pour les autres, l'adresse et les serveurs connus sont remplis, mais Android ne transmet jamais le mot de passe : il reste à le saisir.
 
 Sinon, saisissez l'adresse :
 
@@ -144,11 +154,13 @@ Il n'y a aucun identifiant à copier dans le code. Tant que Google n'a pas valid
 |---|---|
 | `Engine.kt` | IMAP et SMTP : synchronisation, IDLE, actions en attente, envoi |
 | `Db.kt` | Base SQLite : comptes, dossiers, messages, conversations, compteurs |
-| `DeviceAccounts.kt` | Comptes de la tablette et jetons de connexion Google |
+| `Parcels.kt` | Reconnaissance et regroupement des emails de colis |
+| `DeviceAccounts.kt` | Comptes de l'appareil et jetons de connexion Google |
 | `Mime.kt` | Lecture et fabrication des messages |
 | `Query.kt`, `HeaderTools.kt` | Recherche, désabonnement, authentification, liens vidéo et cartes |
 | `MainViewModel.kt` | État de l'interface et actions |
-| `Sidebar.kt`, `ConversationList.kt`, `Reader.kt`, `Composer.kt`, `Settings.kt`, `About.kt` | Les écrans |
+| `Sidebar.kt`, `ConversationList.kt`, `Reader.kt`, `Composer.kt`, `Settings.kt`, `About.kt`, `ParcelsPane.kt` | Les écrans |
+| `Phone.kt`, `PhoneComposer.kt` | L'interface du téléphone |
 | `testserver/` | Serveur de messagerie local avec deux comptes fictifs, pour les essais |
 
 ## Sécurité

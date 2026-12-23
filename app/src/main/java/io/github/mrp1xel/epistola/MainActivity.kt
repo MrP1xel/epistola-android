@@ -102,9 +102,13 @@ private sealed interface Screen { data object Settings : Screen; data class Edit
                 is Screen.Edit -> { BackHandler { screen = Screen.Settings }; key(s) { AccountScreen(vm, s.a) { screen = Screen.Settings } } }
                 null -> {}
             }
-            vm.compose?.let { Composer(vm, it) }
+            vm.compose?.let { c ->
+                // Le choix reste le même jusqu'à l'envoi, même si la fenêtre change de taille
+                val phone = isPhone()
+                if (remember(c.key) { phone }) PhoneComposer(vm, c) else Composer(vm, c)
+            }
         }
-        SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).safeDrawingPadding().widthIn(max = 560.dp))
+        SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(bottom = if (isPhone() && screen == null && vm.compose == null) 62.dp else 0.dp).widthIn(max = 560.dp))
     }
 }
 
@@ -113,7 +117,8 @@ private sealed interface Screen { data object Settings : Screen; data class Edit
     var move by remember { mutableStateOf<List<Conversation>?>(null) }
     val drawer = rememberDrawerState(DrawerValue.Closed); val scope = rememberCoroutineScope()
 
-    BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
+    if (isPhone()) Phone(vm, settings, { delete = it }, { move = it })
+    else BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
         val total = maxWidth; val density = LocalDensity.current
         val three = total >= 960.dp; val two = total >= 600.dp
         // Le panneau de lecture garde toujours au moins 400 dp

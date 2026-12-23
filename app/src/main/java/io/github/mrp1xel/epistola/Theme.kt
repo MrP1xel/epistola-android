@@ -30,8 +30,8 @@ val PALETTES = listOf(
     Palette("forest", "Forêt", true, 0xFF14211C, 0xFF1D2D26, 0xFFDEEBE4, 0xFF4CC796, 0xFF0A1F16),
     Palette("aubergine", "Aubergine", true, 0xFF211827, 0xFF2D2235, 0xFFECE2F2, 0xFFCB95EA, 0xFF25102F),
 )
-val SYSTEM_LIGHT = Palette("", "Thème de la tablette", false, 0xFFEBEBED, 0xFFFFFFFF, 0xFF2E3436, 0xFF3584E4, 0xFFFFFFFF)
-val SYSTEM_DARK = Palette("", "Thème de la tablette", true, 0xFF2B2B2F, 0xFF3A3A40, 0xFFE8E8EC, 0xFF78AEED, 0xFF10192A)
+val SYSTEM_LIGHT = Palette("", "Thème de l'appareil", false, 0xFFEBEBED, 0xFFFFFFFF, 0xFF2E3436, 0xFF3584E4, 0xFFFFFFFF)
+val SYSTEM_DARK = Palette("", "Thème de l'appareil", true, 0xFF2B2B2F, 0xFF3A3A40, 0xFFE8E8EC, 0xFF78AEED, 0xFF10192A)
 
 val ACCOUNT_COLORS = listOf(0xFF1C71D8, 0xFFE66100, 0xFF26A269, 0xFF9141AC, 0xFFC01C28, 0xFF986A44, 0xFF0E7C86, 0xFFC64600).map { Color(it) }
 val FOLDER_COLORS = listOf("#3584e4", "#2190a4", "#26a269", "#c88800", "#ed5b00", "#e62d42", "#d56199", "#9141ac", "#6f8396", "#986a44")

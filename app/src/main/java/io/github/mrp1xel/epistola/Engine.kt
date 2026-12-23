@@ -260,6 +260,20 @@ class Engine(private val db: Db, private val filesDir: File, private val tokens:
         db.setBody(id, Mime.previewOf(p.text), p.text, true)
     }
 
+    suspend fun createFolder(a: Account, name: String) {
+        withContext(Dispatchers.IO) {
+            link(a).ui.use { s ->
+                // Certains serveurs rangent tous les dossiers sous « INBOX »
+                val root = try { s.personalNamespaces.firstOrNull()?.takeIf { it.fullName.isNotBlank() } } catch (_: MessagingException) { null }
+                val f = root?.getFolder(name) ?: s.getFolder(name)
+                if (f.exists()) error("Ce dossier existe déjà")
+                if (!f.create(javax.mail.Folder.HOLDS_MESSAGES)) error("Le serveur a refusé ce dossier")
+                f.isSubscribed = true
+            }
+        }
+        syncAccount(a, false)
+    }
+
     /** Contenu d'un message, téléchargé au besoin. */
     suspend fun body(m: Msg): ParsedMail = withContext(Dispatchers.IO) {
         val f = db.rawFile(m.id)

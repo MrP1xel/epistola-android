@@ -48,8 +48,9 @@ private class Row(
 )
 private enum class Kind { SECTION, ACCOUNT, ENTRY, SMART_HEADER }
 
-@Composable fun Sidebar(vm: MainViewModel, modifier: Modifier, onPick: () -> Unit, onSettings: () -> Unit) {
-    val accounts = vm.accounts.orEmpty()
+/** Les dossiers de tous les comptes. Sur un téléphone, seulement ceux du compte [only], sans titre. */
+@Composable fun Sidebar(vm: MainViewModel, modifier: Modifier, onPick: () -> Unit, onSettings: () -> Unit, only: Account? = null) {
+    val accounts = if (only != null) listOf(only) else vm.accounts.orEmpty()
     val closed = remember { mutableStateMapOf<String, Boolean>() }
     var menu by remember { mutableStateOf<String?>(null) }
     var coloring by remember { mutableStateOf<Row?>(null) }
@@ -64,7 +65,7 @@ private enum class Kind { SECTION, ACCOUNT, ENTRY, SMART_HEADER }
             }
         }
         for (a in accounts) {
-            add(Row("a${a.id}", Kind.ACCOUNT, a.name, group = "accounts", block = "${a.id}", account = a))
+            if (only == null) add(Row("a${a.id}", Kind.ACCOUNT, a.name, group = "accounts", block = "${a.id}", account = a))
             if (closed["a${a.id}"] == true) continue
             val all = vm.folders.filter { it.acc == a.id }
             val paths = all.map { it.path }.toSet()
@@ -87,6 +88,7 @@ private enum class Kind { SECTION, ACCOUNT, ENTRY, SMART_HEADER }
             if (closed["smart"] != true) {
                 val inboxes = vm.folders.filter { it.role == Role.INBOX }
                 add(Row("unified", Kind.ENTRY, "Tous les non lus", 1, Icons.Outlined.MarkEmailUnread, "smart:__unified_unread__", Source.Unified, unread = inboxes.sumOf { it.unread }))
+                add(Row("parcels", Kind.ENTRY, "Colis", 1, Icons.Outlined.LocalShipping, "smart:__parcels__", Source.Parcels, total = vm.parcels.active.size))
                 boxes.forEachIndexed { i, b ->
                     val n = vm.smartCounts[b.name] ?: (0 to 0)
                     add(Row("s$i:${b.name}", Kind.ENTRY, b.name, 1, when { b.onlyUnread -> Icons.Outlined.MarkEmailUnread; "is:starred" in b.query -> Icons.Outlined.StarOutline; "is:important" in b.query -> Icons.AutoMirrored.Outlined.LabelImportant; else -> Icons.Outlined.Search },
@@ -136,7 +138,7 @@ private enum class Kind { SECTION, ACCOUNT, ENTRY, SMART_HEADER }
     }
 
     Column(modifier.background(MaterialTheme.colorScheme.background)) {
-        Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (only == null) Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Epistola", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             IconButton({ vm.refresh(true) }) { Icon(Icons.Outlined.Refresh, "Actualiser") }
             IconButton(onSettings) { Icon(Icons.Outlined.Settings, "Préférences") }
@@ -180,7 +182,7 @@ private enum class Kind { SECTION, ACCOUNT, ENTRY, SMART_HEADER }
                     if (mark != null) { val h = if (mark) size.height - 2f else 2f; drawLine(line, Offset(12f, h), Offset(size.width - 12f, h), 3.dp.toPx()) }
                 }.alpha(if (dragged?.key == r.key) .45f else 1f)) {
                     when (r.kind) {
-                        Kind.ENTRY -> Entry(vm, r, closed) { if (dragged != null) return@Entry; r.source?.let { vm.select(it); onPick() } ?: run { closed[r.key] = closed[r.key] != true } }
+                        Kind.ENTRY -> Entry(vm, r, closed, only != null) { if (dragged != null) return@Entry; r.source?.let { vm.select(it); onPick() } ?: run { closed[r.key] = closed[r.key] != true } }
                         else -> Header(vm, r, closed[r.key] == true, { if (dragged == null) closed[r.key] = closed[r.key] != true }) { editing = -1 to SmartMailbox("", vm.search) }
                     }
                     DropdownMenu(menu == r.key, { menu = null }) {
@@ -195,6 +197,7 @@ private enum class Kind { SECTION, ACCOUNT, ENTRY, SMART_HEADER }
                     }
                 }
             }
+            if (only != null) item(key = "new") { NewFolderLink(vm, only) { editing = -1 to SmartMailbox("", vm.search) } }
         }
     }
 
@@ -243,15 +246,15 @@ private enum class Kind { SECTION, ACCOUNT, ENTRY, SMART_HEADER }
     }
 }
 
-@Composable private fun Entry(vm: MainViewModel, r: Row, closed: MutableMap<String, Boolean>, click: () -> Unit) {
+@Composable private fun Entry(vm: MainViewModel, r: Row, closed: MutableMap<String, Boolean>, phone: Boolean, click: () -> Unit) {
     val active = r.source != null && r.source == vm.source
     Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 1.dp).clip(RoundedCornerShape(8.dp))
         .background(if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent).clickable(onClick = click)
-        .heightIn(min = 40.dp).padding(start = (r.level * 14).dp + 4.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        .heightIn(min = if (phone) 48.dp else 40.dp).padding(start = (r.level * 14).dp + 4.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         if (r.children) Icon(if (closed[r.key] == true) Icons.Outlined.ChevronRight else Icons.Outlined.ExpandMore, "Sous-dossiers",
             Modifier.size(20.dp).clickable { closed[r.key] = closed[r.key] != true })
         Icon(r.icon!!, null, Modifier.size(20.dp), tint = parseColor(vm.prefs.colors[r.colorKey]))
-        Text(r.title, Modifier.weight(1f).padding(horizontal = 10.dp), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(r.title, Modifier.weight(1f).padding(horizontal = 10.dp), style = if (phone) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium, fontWeight = if (phone && active) FontWeight.Bold else null, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (r.total > 0) Pill("${r.total}", MaterialTheme.colorScheme.onSurface.copy(alpha = .1f), LocalContentColor.current)
         if (r.unread > 0) { Spacer(Modifier.width(4.dp)); Pill("${r.unread}", MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary) }
     }

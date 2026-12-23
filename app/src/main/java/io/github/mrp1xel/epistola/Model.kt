@@ -59,6 +59,7 @@ data class SmartMailbox(val name: String, val query: String) {
 sealed interface Source {
     data class InFolder(val id: Long) : Source
     data object Unified : Source
+    data object Parcels : Source
     data class Smart(val box: SmartMailbox) : Source
     data class Search(val query: String) : Source
 }
