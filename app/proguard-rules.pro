@@ -1,0 +1,11 @@
+# JavaMail finds its protocols and content handlers by name
+-keep class com.sun.mail.** { *; }
+-keep class javax.mail.** { *; }
+-keep class javax.activation.** { *; }
+-keep class com.sun.activation.** { *; }
+-dontwarn java.awt.**
+-dontwarn java.beans.**
+-dontwarn javax.security.sasl.**
+-dontwarn javax.security.auth.**
+-dontwarn org.jspecify.annotations.**
+-dontwarn com.google.re2j.**

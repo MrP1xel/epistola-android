@@ -1,0 +1,293 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+package io.github.mrp1xel.epistola
+
+import android.app.Application
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.compose.runtime.*
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.collectLatest
+import java.io.File
+import java.text.DateFormat
+import java.util.Date
+
+enum class Mode { NEW, REPLY, REPLY_ALL, FORWARD, DRAFT }
+
+class Compose(
+    val key: Long, account: Long, to: String = "", cc: String = "", bcc: String = "", subject: String = "", val html: String = "",
+    attachments: List<OutFile> = emptyList(), val inReplyTo: String? = null, val references: String = "", val draft: Msg? = null, val answered: Msg? = null, val mode: Mode = Mode.NEW,
+) {
+    var account by mutableLongStateOf(account)
+    var to by mutableStateOf(to); var cc by mutableStateOf(cc); var bcc by mutableStateOf(bcc); var subject by mutableStateOf(subject)
+    var attachments by mutableStateOf(attachments)
+    var busy by mutableStateOf(false); var error by mutableStateOf<String?>(null)
+}
+
+data class Notice(val text: String, val undo: (() -> Unit)? = null, val id: Long = System.nanoTime())
+
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+    private val app = application as App
+    val db = app.db; val prefs = app.prefs; val engine = app.engine
+
+    var accounts by mutableStateOf<List<Account>?>(null); private set
+    var folders by mutableStateOf<List<Folder>>(emptyList()); private set
+    var source by mutableStateOf<Source?>(null); private set
+    var filter by mutableStateOf(ListFilter.ALL); private set
+    private var loaded by mutableStateOf<List<Conversation>>(emptyList())
+    var smartCounts by mutableStateOf<Map<String, Pair<Int, Int>>>(emptyMap()); private set
+    /** Conversation ouverte, et gardée visible même si elle ne correspond plus au filtre. */
+    var openKey by mutableStateOf<String?>(null); private set
+    var thread by mutableStateOf<List<Msg>>(emptyList()); private set
+    val selection = mutableStateListOf<String>()
+    var compose by mutableStateOf<Compose?>(null)
+    var notice by mutableStateOf<Notice?>(null)
+    var search by mutableStateOf("")
+    private var pinned: Conversation? = null
+
+    private fun matches(c: Conversation) = when (filter) {
+        ListFilter.ALL -> true; ListFilter.UNREAD -> c.unread; ListFilter.STARRED -> c.star; ListFilter.IMPORTANT -> c.important
+    }
+    val conversations by derivedStateOf { loaded.filter { matches(it) || it.key == openKey } }
+    val folder get() = (source as? Source.InFolder)?.let { s -> folders.firstOrNull { it.id == s.id } }
+    val merged get() = source !is Source.InFolder
+    val title get() = when (val s = source) {
+        is Source.InFolder -> folder?.title ?: ""; Source.Unified -> "Tous les non lus"; is Source.Smart -> s.box.name; is Source.Search -> "Recherche"; null -> ""
+    }
+
+    init {
+        viewModelScope.launch {
+            db.version.collectLatest { delay(60); reload() }
+        }
+        viewModelScope.launch {
+            snapshotFlow { prefs.smartMailboxes.value }.collectLatest { reload() }
+        }
+    }
+
+    private suspend fun reload() {
+        val s = source; val open = openKey
+        val boxes = prefs.smartMailboxes.value
+        val r = withContext(Dispatchers.IO) {
+            val a = db.accounts(); val f = db.folders()
+            val src = s?.takeIf { it !is Source.InFolder || f.any { x -> x.id == it.id } }
+                ?: a.firstNotNullOfOrNull { x -> f.firstOrNull { it.acc == x.id && it.role == Role.INBOX } }?.let { Source.InFolder(it.id) }
+            Triple(a, f, src) to (src?.let { db.conversations(it) } ?: emptyList())
+        }
+        if (source != s) return
+        val changedSource = source != r.first.third
+        accounts = r.first.first; folders = r.first.second; source = r.first.third
+        show(r.second)
+        if (changedSource) refresh(false)
+        if (open != null) readThread(open)
+        smartCounts = withContext(Dispatchers.IO) { boxes.associate { it.name to db.counts(Source.Smart(it)) } }
+    }
+
+    /** L'email en cours de lecture reste dans la liste, même s'il n'est plus « non lu ». */
+    private fun show(list: List<Conversation>) {
+        val p = pinned?.takeIf { it.key == openKey }
+        loaded = if (p == null || list.any { it.key == p.key } || thread.isEmpty() || source is Source.InFolder) list
+        else (list + p.copy(msgs = p.msgs.map { m -> thread.firstOrNull { it.id == m.id } ?: m })).sortedByDescending { it.latest.date }
+        selection.retainAll(loaded.map { it.key }.toSet())
+    }
+
+    private suspend fun readThread(key: String) {
+        val (a, t) = key.split("|", limit = 2)
+        val list = withContext(Dispatchers.IO) { db.thread(a.toLong(), t, (source as? Source.InFolder)?.id) }
+        if (openKey != key) return
+        if (list.isEmpty()) close() else thread = list
+    }
+
+    fun select(s: Source, f: ListFilter = if (s == Source.Unified) ListFilter.UNREAD else ListFilter.ALL) {
+        source = s; filter = f; selection.clear(); close()
+        if (s !is Source.Search) search = ""
+        viewModelScope.launch { val l = withContext(Dispatchers.IO) { db.conversations(s) }; if (source == s) { loaded = l; refresh(false) } }
+    }
+    fun changeFilter(f: ListFilter) { filter = f; loaded.firstOrNull { it.key == openKey }?.let { if (!matches(it)) close() } }
+
+    private var searchJob: Job? = null
+    fun type(q: String) {
+        search = q; searchJob?.cancel()
+        searchJob = viewModelScope.launch {
+            delay(250)
+            if (q.isBlank()) { if (source is Source.Search) back?.let { select(it) } }
+            else { if (source !is Source.Search) back = source; source = Source.Search(q); filter = ListFilter.ALL; val s = source!!
+                val l = withContext(Dispatchers.IO) { db.conversations(s) }; if (source == s) { selection.clear(); if (l.none { it.key == openKey }) close(); show(l) } }
+        }
+    }
+    private var back: Source? = null
+
+    fun open(c: Conversation) {
+        pinned = c; openKey = c.key; thread = emptyList()
+        viewModelScope.launch {
+            readThread(c.key)
+            delay(1200)
+            if (openKey == c.key) markRead(thread.filter { it.unread })
+        }
+    }
+    fun openMessage(id: Long) = viewModelScope.launch {
+        val m = withContext(Dispatchers.IO) { db.message(id) } ?: return@launch
+        val s = Source.InFolder(m.folder); source = s; filter = ListFilter.ALL
+        val l = withContext(Dispatchers.IO) { db.conversations(s) }
+        loaded = l; l.firstOrNull { it.acc == m.acc && it.thread == m.thread }?.let { open(it) }
+    }
+    fun close() { openKey = null; thread = emptyList(); pinned = null }
+
+    fun refresh(all: Boolean) {
+        val list = accounts ?: return
+        val f = folder
+        engine.scope.launch {
+            if (f != null) list.firstOrNull { it.id == f.acc }?.let { engine.syncFolder(it, f.id) }
+            if (all) list.forEach { a -> launch { engine.syncAccount(a, true) } }
+        }
+    }
+    private var more: Job? = null
+    fun loadMore() {
+        val f = folder ?: return
+        if (more?.isActive == true || f.want >= f.total) return
+        more = viewModelScope.launch(Dispatchers.IO) { db.wantMore(f.id); accounts?.firstOrNull { it.id == f.acc }?.let { engine.syncFolder(it, f.id) } }
+    }
+
+    // --- Actions ---
+
+    fun targets(c: Conversation?): List<Conversation> = when {
+        c != null && c.key !in selection -> listOf(c)
+        selection.isNotEmpty() -> loaded.filter { it.key in selection }
+        else -> loaded.filter { it.key == openKey }
+    }
+
+    private fun act(msgs: List<Msg>, type: OpType, copies: Boolean = true) = viewModelScope.launch(Dispatchers.IO) {
+        val all = if (copies) msgs.flatMap { db.copies(it) }.distinctBy { it.id } else msgs
+        val needed = all.filter {
+            when (type) { OpType.READ -> it.unread; OpType.UNREAD -> !it.unread; OpType.STAR -> !it.star; OpType.UNSTAR -> it.star
+                OpType.IMPORTANT -> !it.important; OpType.UNIMPORTANT -> it.important; else -> true }
+        }
+        if (needed.isEmpty()) return@launch
+        db.enqueue(needed, type); needed.map { it.acc }.distinct().forEach { engine.push(it, 300) }
+    }
+    fun markRead(m: List<Msg>) { if (m.isNotEmpty()) act(m, OpType.READ) }
+    fun setRead(l: List<Conversation>, read: Boolean) { act(if (read) l.flatMap { it.msgs } else l.map { it.latest }, if (read) OpType.READ else OpType.UNREAD); if (!read && l.any { it.key == openKey }) close() }
+    fun setStar(l: List<Conversation>, on: Boolean) = act(if (on) l.map { it.latest } else l.flatMap { it.msgs }, if (on) OpType.STAR else OpType.UNSTAR)
+    fun setImportant(l: List<Conversation>, on: Boolean) = act(if (on) l.map { it.latest } else l.flatMap { it.msgs }, if (on) OpType.IMPORTANT else OpType.UNIMPORTANT)
+    fun starMessage(m: Msg) = act(listOf(m), if (m.star) OpType.UNSTAR else OpType.STAR)
+
+    fun archiveRole(acc: Long): Folder? = folders.filter { it.acc == acc }.let { l -> l.firstOrNull { it.role == Role.ALL } ?: l.firstOrNull { it.role == Role.ARCHIVE } }
+    fun roleFolder(acc: Long, r: Role) = folders.firstOrNull { it.acc == acc && it.role == r }
+    fun canArchive(c: Conversation) = archiveRole(c.acc)?.let { a -> c.msgs.any { it.folder != a.id && it.role !in setOf(Role.ARCHIVE, Role.ALL, Role.TRASH, Role.DRAFTS) } } == true
+    fun canTrash(c: Conversation) = roleFolder(c.acc, Role.TRASH) != null
+
+    /** Déplace, avec six secondes pour annuler avant que le serveur ne soit prévenu. */
+    fun move(l: List<Conversation>, what: String, dest: (Conversation) -> Folder?) {
+        val wasOpen = l.any { it.key == openKey }
+        val next = if (wasOpen) null else openKey
+        viewModelScope.launch {
+            val ops = withContext(Dispatchers.IO) {
+                l.flatMap { c ->
+                    val d = dest(c) ?: return@flatMap emptyList()
+                    db.enqueue(c.msgs.filter { it.folder != d.id }, OpType.MOVE, d.path, System.currentTimeMillis() + 6000)
+                }
+            }
+            if (ops.isEmpty()) return@launch
+            if (next == null) close()
+            selection.clear()
+            val n = l.size
+            notice = Notice(if (n == 1) "Conversation $what" else if (what.startsWith("mise")) "$n conversations mises à la corbeille" else "$n conversations ${what}s", undo = { viewModelScope.launch(Dispatchers.IO) { db.undo(ops) } })
+            l.groupBy { it.acc }.forEach { (acc, cs) -> engine.push(acc, 6200, cs.mapNotNull { dest(it)?.id }.toSet()) }
+        }
+    }
+    fun archive(l: List<Conversation>) = move(l.filter { canArchive(it) }, "archivée") { archiveRole(it.acc) }
+    fun trash(l: List<Conversation>) = move(l, "mise à la corbeille") { roleFolder(it.acc, Role.TRASH) }
+    fun junk(l: List<Conversation>) = move(l, "signalée") { roleFolder(it.acc, Role.JUNK) }
+    fun deleteForever(l: List<Conversation>) {
+        if (l.any { it.key == openKey }) close()
+        selection.clear(); act(l.flatMap { it.msgs }, OpType.DELETE, copies = false)
+    }
+
+    // --- Rédaction ---
+
+    fun currentAccount(): Account? = accounts?.let { l -> l.firstOrNull { it.id == (thread.firstOrNull()?.acc ?: folder?.acc) } ?: l.firstOrNull() }
+    private fun signature(a: Account?) = a?.signature?.takeIf { it.isNotBlank() }?.let { "<br><div>-- <br>${android.text.TextUtils.htmlEncode(it).replace("\n", "<br>")}</div>" } ?: ""
+
+    fun newMail(to: String = "", subject: String = "", body: String = "", cc: String = "", files: List<Uri> = emptyList()) {
+        val a = currentAccount() ?: return
+        viewModelScope.launch {
+            val f = files.mapNotNull { copyIn(it) }
+            compose = Compose(System.nanoTime(), a.id, to, cc, subject = subject, html = android.text.TextUtils.htmlEncode(body).replace("\n", "<br>") + "<br>" + signature(a), attachments = f)
+        }
+    }
+
+    suspend fun copyIn(u: Uri): OutFile? = withContext(Dispatchers.IO) {
+        try {
+            if (u.scheme != "content") return@withContext null
+            val cr = app.contentResolver
+            val name = cr.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "fichier"
+            val f = File(File(app.cacheDir, "outgoing/${System.nanoTime()}").apply { mkdirs() }, Mime.safeName(name))
+            cr.openInputStream(u)!!.use { i -> f.outputStream().use { i.copyTo(it) } }
+            OutFile(name, cr.getType(u) ?: "application/octet-stream", f)
+        } catch (e: Exception) { notice = Notice("Pièce jointe illisible : ${explain(e)}"); null }
+    }
+
+    fun reply(m: Msg, mode: Mode) = viewModelScope.launch {
+        try {
+            val p = engine.body(m)
+            val a = accounts!!.first { it.id == m.acc }
+            val body = Mime.sanitize(p.html ?: Mime.plainToHtml(p.text).replace("<details>", "").replace("</details>", "").replace("<summary>Texte cité</summary>", ""))
+            if (mode == Mode.DRAFT || mode == Mode.FORWARD) {
+                val files = withContext(Dispatchers.IO) {
+                    p.attachments.map { OutFile(it.name, it.type, Mime.extract(db.rawFile(m.id), it.index, File(app.cacheDir, "outgoing/${System.nanoTime()}"))) }
+                }
+                if (mode == Mode.DRAFT) {
+                    compose = Compose(System.nanoTime(), a.id, p.to, p.cc, p.bcc, m.subject, body, files, p.inReplyTo, p.references, m, mode = mode); return@launch
+                }
+                val head = "<br>${signature(a)}<br><div>---------- Message transféré ----------<br>De : ${esc(m.sender)} &lt;${esc(m.from)}&gt;<br>Date : ${date(m.date)}<br>Objet : ${esc(m.subject)}<br>À : ${esc(p.to)}</div><br>"
+                compose = Compose(System.nanoTime(), a.id, subject = prefix("Tr", m.subject), html = head + body, attachments = files, references = p.references, mode = mode)
+                return@launch
+            }
+            val mine = accounts!!.map { it.email.lowercase() }.toSet()
+            val sent = m.from.lowercase() in mine
+            fun others(s: String, not: Set<String>) = try { Mime.addresses(Mime.parseAddresses(s).filter { it.address.lowercase() !in not }.toTypedArray()) } catch (e: Exception) { s }
+            val to = if (sent) p.to else p.replyTo.ifBlank { m.from }
+            val used = try { Mime.parseAddresses(to).map { it.address.lowercase() }.toSet() } catch (e: Exception) { emptySet() }
+            val cc = if (mode == Mode.REPLY_ALL) listOf(if (sent) "" else p.to, p.cc).filter { it.isNotBlank() }.joinToString(", ") { others(it, mine + used) }.trim(',', ' ') else ""
+            val quote = "<br>${signature(a)}<br><div>Le ${date(m.date)}, ${esc(m.sender)} a écrit :</div><blockquote style=\"margin:0 0 0 .8ex;border-left:2px solid #ccc;padding-left:1ex\">$body</blockquote>"
+            compose = Compose(System.nanoTime(), a.id, to, cc, subject = prefix("Re", m.subject), html = quote, inReplyTo = p.messageId, references = p.references, answered = m, mode = mode)
+        } catch (e: Exception) { notice = Notice(explain(e)) }
+    }
+    private fun esc(s: String) = android.text.TextUtils.htmlEncode(s)
+    private fun date(d: Long) = DateFormat.getDateTimeInstance(DateFormat.LONG, DateFormat.SHORT, java.util.Locale.FRENCH).format(Date(d))
+    private fun prefix(p: String, s: String) = if (Regex("^(re|tr|fwd?)\\s*:.*", RegexOption.IGNORE_CASE).matches(s) && (p == "Re") == s.startsWith("re", true)) s else "$p: $s"
+
+    private fun outgoing(c: Compose, html: String) = Outgoing(accounts!!.first { it.id == c.account }, c.to, c.cc, c.bcc, c.subject, html, c.attachments, c.inReplyTo, c.references)
+
+    fun send(c: Compose, html: String) = run(c, "Message envoyé") {
+        try { if ((c.to + c.cc + c.bcc).isBlank()) throw Exception("Indiquez un destinataire"); listOf(c.to, c.cc, c.bcc).filter { it.isNotBlank() }.forEach { Mime.parseAddresses(it) } }
+        catch (e: javax.mail.internet.AddressException) { throw Exception("Adresse incorrecte : ${e.ref ?: e.message}") }
+        catch (e: IllegalArgumentException) { throw Exception("Adresse incorrecte : ${e.message}") }
+        engine.send(outgoing(c, html), c.draft)
+    }
+    fun saveDraft(c: Compose, html: String) = run(c, "Brouillon enregistré") { engine.saveDraft(outgoing(c, html), c.draft) }
+
+    private fun run(c: Compose, done: String, block: suspend () -> Unit) {
+        if (c.busy) return
+        c.busy = true; c.error = null
+        viewModelScope.launch {
+            try { block(); if (compose === c) compose = null; notice = Notice(done) } catch (e: Exception) { c.error = e.message ?: explain(e) } finally { c.busy = false }
+        }
+    }
+
+    // --- Comptes et organisation ---
+
+    suspend fun saveAccount(a: Account) {
+        engine.check(a)
+        withContext(Dispatchers.IO) { db.saveAccount(a) }
+        engine.watch()
+    }
+    fun removeAccount(a: Account) = viewModelScope.launch { withContext(Dispatchers.IO) { db.deleteAccount(a.id) }; engine.forget(a.id); source = null; close(); engine.watch(); db.bump() }
+    fun orderFolders(ids: List<Long>) = viewModelScope.launch(Dispatchers.IO) { db.orderFolders(ids) }
+    fun orderAccounts(ids: List<Long>) = viewModelScope.launch(Dispatchers.IO) { db.orderAccounts(ids) }
+    suspend fun logo(m: Msg, p: ParsedMail): android.graphics.Bitmap? {
+        if (!prefs.logos) return null
+        val own = accounts?.firstOrNull { it.id == m.acc }?.let { a -> HeaderTools.baseDomain(m.from.substringAfterLast('@')).let { d -> d != null && (d == HeaderTools.baseDomain(a.email.substringAfterLast('@')) || d == HeaderTools.baseDomain(a.imap.host)) } } == true
+        return if (own || HeaderTools.authenticated(p.auth, m.from)) app.logos.load(m.from) else null
+    }
+}

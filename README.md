@@ -1,0 +1,160 @@
+<img src="docs/icon.svg" width="96" alt="">
+
+# Epistola
+
+**Un logiciel de messagerie libre pour tablettes Android**, inspiré de Geary. *Epistola* veut dire « la lettre » en latin.
+
+Epistola réunit vos comptes email dans une interface à trois panneaux : dossiers, conversations, lecture. Elle parle directement à votre fournisseur de messagerie (IMAP et SMTP), sans serveur intermédiaire, sans publicité et sans traceur.
+
+**[Télécharger l'APK (version 1.0.0)](apk/epistola-1.0.0.apk)** · Android 8.0 ou plus récent · [Installer](#installer) · [Compiler soi-même](#compiler-lapk-soi-même) · [Confidentialité](PRIVACY.md)
+
+![Epistola sur une tablette : dossiers, conversations et lecture](docs/capture.png)
+
+> **Epistola et Geary.** Epistola s'inspire de l'interface et des fonctions de [Geary](https://gitlab.gnome.org/GNOME/geary), le client de messagerie libre pour GNOME, à travers sa version modifiée [geary-customized](https://github.com/MrP1xel/geary-customized). Geary est écrit en Vala avec GTK, qui n'existe pas sur Android : Epistola est donc une réécriture en Kotlin et Jetpack Compose. **Epistola n'est affiliée ni au projet Geary, ni à GNOME**, et n'est pas approuvée par eux. Voir [Crédits](#crédits).
+
+## Fonctions
+
+- Trois panneaux redimensionnables, deux en portrait
+- Plusieurs comptes IMAP, boîtes de réception réunies et boîtes intelligentes
+- Conversations, recherche (`from:`, `subject:`, `is:unread`…), brouillons et pièces jointes
+- Glisser pour archiver ou supprimer, avec annulation
+- Thèmes de couleurs, polices, couleurs de dossiers
+- Images distantes bloquées par défaut, désabonnement, logos des expéditeurs authentifiés
+
+## Limites connues
+
+- Outlook, Hotmail et Microsoft 365 ne fonctionnent pas : ils exigent une connexion OAuth.
+- Gmail, Yahoo et iCloud demandent un mot de passe d'application.
+- La recherche porte sur les messages déjà téléchargés.
+- L'interface est en français uniquement.
+
+## Installer
+
+1. Sur la tablette, téléchargez [epistola-1.0.0.apk](apk/epistola-1.0.0.apk) (bouton **Download raw file** sur la page du fichier).
+2. Ouvrez le fichier depuis **Téléchargements**.
+3. Android demande d'autoriser cette source : touchez **Paramètres**, activez l'autorisation, puis revenez en arrière.
+4. Touchez **Installer**. Vous pouvez ensuite retirer l'autorisation.
+
+Google Play Protect peut avertir que le développeur est inconnu, car l'application ne vient pas du Play Store. **Plus de détails** permet d'installer quand même. Ne le faites que si vous avez téléchargé l'APK depuis ce dépôt.
+
+Pour vérifier le fichier avant de l'installer :
+
+```bash
+sha256sum -c apk/SHA256SUMS
+```
+
+### Par câble USB
+
+Avec le débogage USB activé sur la tablette :
+
+```bash
+adb install apk/epistola-1.0.0.apk
+```
+
+Sur les tablettes Xiaomi et Redmi, activez aussi **Installer via USB** dans les options pour les développeurs. Désactivez ces deux réglages après l'installation.
+
+### Ajouter un compte
+
+| Fournisseur | Mot de passe à utiliser |
+|---|---|
+| Gmail | Un [mot de passe d'application](https://myaccount.google.com/apppasswords) (la validation en deux étapes doit être activée) |
+| Yahoo, iCloud | Un mot de passe d'application, à créer dans les réglages de sécurité du compte |
+| Autres fournisseurs IMAP | En général, le mot de passe habituel |
+| Outlook, Hotmail, Microsoft 365 | Ne fonctionne pas encore |
+
+Si les serveurs ne sont pas trouvés, saisissez-les sous **Serveurs et options**.
+
+## Compiler l'APK soi-même
+
+### 1. Préparer
+
+Il faut Git, un **JDK 17** et le **SDK Android** avec la plateforme 36. [Android Studio](https://developer.android.com/studio) installe le SDK. Gradle se télécharge tout seul.
+
+```bash
+git clone https://github.com/MrP1xel/epistola-android.git
+cd epistola-android
+echo "sdk.dir=$HOME/Android/Sdk" > local.properties
+```
+
+Adaptez le chemin si votre SDK est ailleurs.
+
+### 2. Compiler pour essayer
+
+```bash
+./gradlew :app:assembleDebug
+```
+
+L'APK est dans `app/build/outputs/apk/debug/app-debug.apk`. Il est signé avec une clé de test et s'installe directement.
+
+### 3. Compiler une version à distribuer
+
+Créez d'abord votre clé, **hors du dépôt**. `keytool` est fourni avec le JDK :
+
+```bash
+mkdir -p ~/cle-epistola
+keytool -genkeypair -keystore ~/cle-epistola/release.jks -storetype PKCS12 -alias epistola -keyalg RSA -keysize 4096 -validity 18250
+```
+
+Puis créez `~/cle-epistola/keystore.properties` :
+
+```properties
+storeFile=release.jks
+storePassword=votre mot de passe
+keyAlias=epistola
+```
+
+Et compilez :
+
+```bash
+./gradlew :app:assembleRelease -Pepistola.signing=$HOME/cle-epistola/keystore.properties
+```
+
+L'APK signé est dans `app/build/outputs/apk/release/`. Sans clé, il porte le suffixe `-unsigned` et Android refuse de l'installer.
+
+Gardez votre clé et ne la publiez jamais : sans elle, impossible de mettre à jour une version déjà installée. Votre clé étant différente de celle de l'APK de ce dépôt, désinstallez l'une des versions avant d'installer l'autre.
+
+### 4. Lancer les tests
+
+```bash
+./gradlew :app:testReleaseUnitTest
+```
+
+## Organisation
+
+| Fichier | Rôle |
+|---|---|
+| `Engine.kt` | IMAP et SMTP : synchronisation, IDLE, actions en attente, envoi |
+| `Db.kt` | Base SQLite : comptes, dossiers, messages, conversations, compteurs |
+| `Mime.kt` | Lecture et fabrication des messages |
+| `Query.kt`, `HeaderTools.kt` | Recherche, désabonnement, authentification, liens vidéo et cartes |
+| `MainViewModel.kt` | État de l'interface et actions |
+| `Sidebar.kt`, `ConversationList.kt`, `Reader.kt`, `Composer.kt`, `Settings.kt`, `About.kt` | Les écrans |
+| `testserver/` | Serveur de messagerie local avec deux comptes fictifs, pour les essais |
+
+## Sécurité
+
+- Les mots de passe sont chiffrés avec une clé du Keystore Android.
+- Le contenu des emails s'affiche sans JavaScript, et sans accès au réseau tant que les images distantes ne sont pas demandées.
+- Les lecteurs YouTube et les cartes Google Maps, affichés à part, contactent Google. Ils se désactivent dans les Préférences.
+
+## Essayer sans vrai compte
+
+```bash
+./gradlew :testserver:run
+```
+
+Dans l'émulateur : `alice@exemple.test`, mot de passe `secret`, serveur `10.0.2.2`, IMAP 3143, SMTP 3025, sans chiffrement.
+
+## Confidentialité
+
+Pas de serveur, pas de publicité, pas de traceur. Détails dans [PRIVACY.md](PRIVACY.md).
+
+## Crédits
+
+Epistola n'existerait pas sans [Geary](https://gitlab.gnome.org/GNOME/geary), dont elle reprend les idées, l'organisation de l'interface et la syntaxe de recherche. Merci à ses auteurs : la Yorba Foundation, la Software Freedom Conservancy, Michael Gratton et tous les contributeurs du projet GNOME. La liste est dans [CREDITS.md](CREDITS.md).
+
+## Licence
+
+Epistola est distribuée sous **GNU LGPL, version 2.1 ou ultérieure**, la même licence que Geary. Le texte complet est dans [COPYING](COPYING). Vous pouvez utiliser, modifier et redistribuer l'application selon ses termes. Elle est fournie **sans aucune garantie**.
+
+L'icône est une création originale, sous la même licence. Les composants tiers gardent leurs propres licences : voir [CREDITS.md](CREDITS.md), ou **Préférences > Licences** dans l'application.
