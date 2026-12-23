@@ -144,9 +144,10 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "epistola.db", null, 2) {
 
     private fun sqlOf(s: Source): Pair<String, List<String>> = when (s) {
         is Source.InFolder -> "m.folder=${s.id}" to emptyList()
-        Source.Unified -> "f.role='INBOX'" to emptyList()
+        Source.Unified, Source.Inboxes -> "f.role='INBOX'" to emptyList()
         Source.Parcels -> parcelMail to listOf("${System.currentTimeMillis() - ParcelStore.MAX_AGE}")
         is Source.Smart -> Query.toSql(s.box.query).let { "$searchable AND ${it.first}" to it.second }
+        is Source.Within -> sqlOf(s.whole).let { (w, a) -> "m.acc=${s.acc} AND ($w)" to a }
         is Source.Search -> Query.toSql(s.query).let { "$searchable AND ${it.first}" to it.second }
     }
 

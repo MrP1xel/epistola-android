@@ -84,8 +84,8 @@ fun shortDate(t: Long): String {
     StayOnTop(list, convs.firstOrNull()?.key)
     // Charge la suite en bas de liste, ou quand le filtre ne laisse presque rien
     LaunchedEffect(list, vm.source, vm.filter) {
-        snapshotFlow { (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= vm.conversations.size - 15 && vm.folder?.let { it.uidValidity != 0L } == true && (vm.filter == ListFilter.ALL || vm.folder!!.want < 2000) }
-            .collect { while (it && (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= vm.conversations.size - 15 && (vm.filter == ListFilter.ALL || (vm.folder?.want ?: 9999) < 2000)) { vm.loadMore(); delay(1500) } }
+        fun near() = (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= vm.conversations.size - 15
+        snapshotFlow { near() && vm.hasMore }.collect { while (it && near() && vm.hasMore) { vm.loadMore(); delay(1500) } }
     }
     val st by vm.engine.status.collectAsState()
     var pulling by remember { mutableStateOf(false) }
@@ -96,7 +96,7 @@ fun shortDate(t: Long): String {
             items(convs, key = { it.key }) { row(it) }
             if (convs.isEmpty()) item {
                 Box(Modifier.fillParentMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(if (st.values.any { it == Status.Busy }) "Chargement…" else if (vm.source is Source.Search) "Aucun résultat dans les messages téléchargés" else "Aucune conversation",
+                    Text(if (st.values.any { it == Status.Busy }) "Chargement…" else if (vm.source?.base is Source.Search) "Aucun résultat dans les messages téléchargés" else "Aucune conversation",
                         Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
                 }
             }

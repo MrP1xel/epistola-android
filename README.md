@@ -15,7 +15,7 @@ Epistola réunit vos comptes email dans une interface à trois panneaux sur tabl
 ## Fonctions
 
 - Sur tablette : trois panneaux redimensionnables, deux en portrait
-- Sur téléphone : un écran à la fois, avec les onglets Réception, Non lus, Suivis et Dossiers
+- Sur téléphone : un écran à la fois, avec les onglets Réception, Non lus, Suivis et Dossiers. L'adresse en haut de la liste change de compte, ou les réunit tous.
 - [Suivi des colis](#suivi-des-colis) d'Amazon et des transporteurs, dans la liste et dans une boîte « Colis »
 - Ajout d'un compte Google déjà présent sur l'appareil, sans mot de passe
 - Plusieurs comptes IMAP, boîtes de réception réunies et boîtes intelligentes

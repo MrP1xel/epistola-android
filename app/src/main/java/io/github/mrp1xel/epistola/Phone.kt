@@ -9,6 +9,8 @@ import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
@@ -41,6 +43,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import java.text.DateFormat
@@ -64,12 +67,13 @@ private enum class Tab(val label: String, val icon: ImageVector) {
     LaunchedEffect(vm.source, vm.filter) { val now = vm.source to vm.filter; if (shown[0] != null && shown[0] != now) list.scrollToItem(0); shown[0] = now }
 
     val starred = vm.prefs.smartMailboxes.value.firstOrNull { Query.normalize(it.query) == "is:starred" } ?: SmartMailbox("Suivis", "is:starred")
-    val home = vm.folder?.role == Role.INBOX
-    val tab = when { folders -> Tab.FOLDERS; vm.source == Source.Unified -> Tab.UNREAD; vm.source == Source.Smart(starred) -> Tab.STARRED; home || vm.source is Source.Search -> Tab.INBOX; else -> Tab.FOLDERS }
+    val home = vm.folder?.role == Role.INBOX || vm.source == Source.Inboxes
+    val base = vm.source?.base
+    val tab = when { folders -> Tab.FOLDERS; base == Source.Unified -> Tab.UNREAD; base == Source.Smart(starred) -> Tab.STARRED; home || base is Source.Search -> Tab.INBOX; else -> Tab.FOLDERS }
     fun go(t: Tab) {
         if (t == Tab.FOLDERS) { vm.selection.clear(); vm.close(); folders = true; return }
         folders = false
-        when (t) { Tab.INBOX -> vm.goHome(); Tab.UNREAD -> vm.select(Source.Unified); else -> vm.select(Source.Smart(starred)) }
+        when (t) { Tab.INBOX -> vm.goHome(); Tab.UNREAD -> vm.select(vm.scoped(Source.Unified)); else -> vm.select(vm.scoped(Source.Smart(starred))) }
     }
 
     BackHandler(vm.selection.isNotEmpty() || vm.openKey != null || folders || !home) {
@@ -77,7 +81,7 @@ private enum class Tab(val label: String, val icon: ImageVector) {
             vm.selection.isNotEmpty() -> vm.selection.clear()
             vm.openKey != null -> vm.close()
             folders -> folders = false
-            vm.source is Source.Search -> vm.type("")
+            base is Source.Search -> vm.type("")
             else -> vm.goHome()
         }
     }
@@ -87,7 +91,7 @@ private enum class Tab(val label: String, val icon: ImageVector) {
             when {
                 vm.openKey != null -> PhoneReader(vm, askDelete, askMove)
                 folders -> PhoneFolders(vm, settings) { folders = false }
-                else -> PhoneList(vm, list, settings, askDelete, askMove)
+                else -> PhoneList(vm, list, tab != Tab.FOLDERS, settings, askDelete, askMove)
             }
         }
         if (!WindowInsets.isImeVisible) Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).navigationBarsPadding().height(62.dp)) {
@@ -115,9 +119,12 @@ private enum class Tab(val label: String, val icon: ImageVector) {
 
 // --- Liste ---
 
-@Composable private fun PhoneList(vm: MainViewModel, list: LazyListState, settings: () -> Unit, askDelete: (List<Conversation>) -> Unit, askMove: (List<Conversation>) -> Unit) = Box(Modifier.fillMaxSize()) {
+@Composable private fun PhoneList(vm: MainViewModel, list: LazyListState, pick: Boolean, settings: () -> Unit, askDelete: (List<Conversation>) -> Unit, askMove: (List<Conversation>) -> Unit) = Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
-        if (vm.selection.isNotEmpty()) SelectionBar(vm, askDelete, askMove) else Title(vm, vm.title, settings)
+        if (vm.selection.isNotEmpty()) SelectionBar(vm, askDelete, askMove) else {
+            Title(vm, vm.title, settings)
+            if (pick) AccountPill(vm)
+        }
         SearchField(vm, true)
         if (vm.source != Source.Parcels) Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 10.dp), Arrangement.spacedBy(8.dp)) {
             val n = vm.unreadCount
@@ -166,6 +173,55 @@ private enum class Tab(val label: String, val icon: ImageVector) {
             }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = .08f))
+    }
+}
+
+// --- Choix du compte ---
+
+/** L'adresse dont on voit les emails ; la toucher en fait choisir une autre. */
+@Composable private fun AccountPill(vm: MainViewModel) {
+    var open by remember { mutableStateOf(false) }
+    val a = vm.shownAccount
+    Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surface).border(2.dp, MaterialTheme.colorScheme.primary, CircleShape)
+        .clickable(onClickLabel = "Changer de compte") { open = true }.heightIn(min = 46.dp).padding(start = 8.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        AccountDot(a, 30.dp)
+        Text(a?.email ?: "Tous les comptes", Modifier.weight(1f, fill = false).padding(start = 10.dp, end = 4.dp), fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Icon(Icons.Outlined.ArrowDropDown, null, tint = MaterialTheme.colorScheme.primary)
+    }
+    if (open) AccountSheet(vm, a) { open = false }
+}
+
+/** Rond à la couleur du compte ; gris pour tous. */
+@Composable private fun AccountDot(a: Account?, size: Dp) = Box(Modifier.size(size).background(if (a == null) Color(0xFF6F7885) else accountColor(a), CircleShape), Alignment.Center) {
+    if (a == null) Icon(Icons.Outlined.Menu, null, Modifier.size(size * .5f), tint = Color.White)
+    else Text(a.email.take(1).uppercase(), color = Color.White, fontWeight = FontWeight.Bold, style = if (size < 36.dp) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleMedium)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable private fun AccountSheet(vm: MainViewModel, current: Account?, close: () -> Unit) {
+    val accounts = vm.accounts.orEmpty()
+    val state = rememberModalBottomSheetState(true); val scope = rememberCoroutineScope()
+    fun unread(a: Account) = vm.roleFolder(a.id, Role.INBOX)?.unread ?: 0
+    ModalBottomSheet(close, sheetState = state, containerColor = MaterialTheme.colorScheme.surface) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 14.dp).padding(bottom = 16.dp)) {
+            Text("Choisir un compte", Modifier.padding(horizontal = 6.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text("La liste et les dossiers suivront le compte choisi.", Modifier.padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 14.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            @Composable fun line(a: Account?, title: String, text: String, n: Int) {
+                val on = a?.id == current?.id
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (on) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                    .clickable { vm.choose(a); scope.launch { state.hide() }.invokeOnCompletion { close() } }.padding(horizontal = 10.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+                    AccountDot(a, 42.dp)
+                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                        Text(title, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (n > 0) Pill("$n", MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary)
+                    if (on) Icon(Icons.Outlined.Check, "Choisi", Modifier.padding(start = 10.dp), tint = MaterialTheme.colorScheme.primary)
+                }
+            }
+            if (accounts.size > 1) line(null, "Tous les comptes", "Boîte unifiée", accounts.sumOf { unread(it) })
+            for (a in accounts) line(a, a.email, if (a.id == current?.id) "Compte actif" else unread(a).let { if (it == 0) "Aucun non lu" else if (it == 1) "1 non lu" else "$it non lus" }, unread(a))
+        }
     }
 }
 
@@ -232,44 +288,39 @@ private suspend fun print(ctx: Context, vm: MainViewModel, thread: List<Msg>) {
 @Composable private fun PhoneFolders(vm: MainViewModel, settings: () -> Unit, done: () -> Unit) = Column(Modifier.fillMaxSize()) {
     Title(vm, "Epistola", settings)
     val accounts = vm.accounts.orEmpty()
-    val a = vm.homeAccount ?: return@Column
+    val a = vm.chosen
     var open by remember { mutableStateOf(false) }
-    Box(Modifier.padding(horizontal = 12.dp).padding(bottom = 8.dp)) {
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surface).clickable(accounts.size > 1) { open = true }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(42.dp).background(accountColor(a), CircleShape), Alignment.Center) { Text(a.name.take(1).uppercase(), color = Color.White, fontWeight = FontWeight.Bold) }
-            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                Text(a.email, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val n = vm.roleFolder(a.id, Role.INBOX)?.unread ?: 0
-                val st by vm.engine.status.collectAsState()
-                val e = st[a.id] as? Status.Error
-                Text(e?.text ?: ((if (n == 0) "Aucun non lu" else if (n == 1) "1 non lu" else "$n non lus") + if (accounts.size > 1) " · toucher pour changer de compte" else ""), style = MaterialTheme.typography.bodySmall,
-                    color = if (e != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            if (accounts.size > 1) Icon(Icons.Outlined.ArrowDropDown, "Changer de compte")
+    Row(Modifier.padding(horizontal = 12.dp).padding(bottom = 8.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surface).clickable { open = true }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        AccountDot(a, 42.dp)
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            Text(a?.email ?: "Tous les comptes", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val n = accounts.filter { a == null || it.id == a.id }.sumOf { vm.roleFolder(it.id, Role.INBOX)?.unread ?: 0 }
+            val st by vm.engine.status.collectAsState()
+            val e = a?.let { st[it.id] } as? Status.Error
+            Text(e?.text ?: ((if (n == 0) "Aucun non lu" else if (n == 1) "1 non lu" else "$n non lus") + if (accounts.size > 1) " · toucher pour changer de compte" else ""), style = MaterialTheme.typography.bodySmall,
+                color = if (e != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        DropdownMenu(open, { open = false }) {
-            for (o in accounts) DropdownMenuItem({ Text(o.email, fontWeight = if (o.id == a.id) FontWeight.Bold else FontWeight.Normal) }, { open = false; vm.goHome(o) },
-                leadingIcon = { Box(Modifier.size(12.dp).background(accountColor(o), CircleShape)) }, trailingIcon = { val n = vm.roleFolder(o.id, Role.INBOX)?.unread ?: 0; if (n > 0) Pill("$n", MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary) })
-        }
+        Icon(Icons.Outlined.ArrowDropDown, "Changer de compte")
     }
-    Sidebar(vm, Modifier.weight(1f).fillMaxWidth(), done, settings, a)
+    if (open) AccountSheet(vm, a) { open = false }
+    Sidebar(vm, Modifier.weight(1f).fillMaxWidth(), done, settings, a, true)
 }
 
 /** « Nouveau dossier ou boîte intelligente », en bas des dossiers. */
-@Composable fun NewFolderLink(vm: MainViewModel, account: Account, smart: () -> Unit) {
+@Composable fun NewFolderLink(vm: MainViewModel, account: Account?, smart: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf<String?>(null) }
     val line = MaterialTheme.colorScheme.outline
     Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 14.dp)) {
-        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { menu = true }.drawDashed(line).heightIn(min = 48.dp), Alignment.Center) {
-            Text("Nouveau dossier ou boîte intelligente", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
+        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { if (account == null) smart() else menu = true }.drawDashed(line).heightIn(min = 48.dp), Alignment.Center) {
+            Text(if (account == null) "Nouvelle boîte intelligente" else "Nouveau dossier ou boîte intelligente", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
         }
         DropdownMenu(menu, { menu = false }) {
             DropdownMenuItem({ Text("Nouveau dossier") }, { menu = false; name = "" }, leadingIcon = { Icon(Icons.Outlined.CreateNewFolder, null) })
             DropdownMenuItem({ Text("Nouvelle boîte intelligente") }, { menu = false; smart() }, leadingIcon = { Icon(Icons.Outlined.Search, null) })
         }
     }
-    name?.let { n ->
+    if (account != null) name?.let { n ->
         val bad = n.any { it in "/\\%*" || it.isISOControl() }
         AlertDialog({ name = null }, { TextButton({ vm.createFolder(account, n.trim()); name = null }, enabled = n.isNotBlank() && !bad) { Text("Créer") } }, dismissButton = { TextButton({ name = null }) { Text("Annuler") } },
             title = { Text("Nouveau dossier") }, text = { OutlinedTextField(n, { name = it }, label = { Text("Nom") }, singleLine = true, isError = bad, supportingText = { Text(if (bad) "Les signes / \\ % et * ne sont pas acceptés" else "Dans ${account.email}") }) })

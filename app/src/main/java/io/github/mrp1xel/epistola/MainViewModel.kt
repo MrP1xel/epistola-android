@@ -58,9 +58,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
     val conversations by derivedStateOf { loaded.filter { matches(it) || it.key == openKey } }
     val folder get() = (source as? Source.InFolder)?.let { s -> folders.firstOrNull { it.id == s.id } }
-    val merged get() = source !is Source.InFolder
-    val title get() = when (val s = source) {
-        is Source.InFolder -> folder?.title ?: ""; Source.Unified -> "Tous les non lus"; Source.Parcels -> "Colis"; is Source.Smart -> s.box.name; is Source.Search -> "Recherche"; null -> ""
+    val merged get() = source !is Source.InFolder && source !is Source.Within
+    val title: String get() = when (val s = source?.base) {
+        is Source.InFolder -> folder?.title ?: ""; Source.Inboxes -> "Boîte de réception"; Source.Unified -> if (source is Source.Within) "Non lus" else "Tous les non lus"; is Source.Within -> ""; Source.Parcels -> "Colis"; is Source.Smart -> s.box.name; is Source.Search -> "Recherche"; null -> ""
     }
 
     init {
@@ -78,7 +78,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val r = withContext(Dispatchers.IO) {
             val a = db.accounts(); val f = db.folders()
             val src = s?.takeIf { it !is Source.InFolder || f.any { x -> x.id == it.id } }
-                ?: a.firstNotNullOfOrNull { x -> f.firstOrNull { it.acc == x.id && it.role == Role.INBOX } }?.let { Source.InFolder(it.id) }
+                ?: Source.Inboxes.takeIf { phone && prefs.phoneAccount == 0 && a.size > 1 }
+                ?: a.sortedBy { if (phone && it.id.toInt() == prefs.phoneAccount) 0 else 1 }.firstNotNullOfOrNull { x -> f.firstOrNull { it.acc == x.id && it.role == Role.INBOX } }?.let { Source.InFolder(it.id) }
             Triple(a, f, src) to (src?.let { db.conversations(it) } ?: emptyList())
         }
         if (source != s) return
@@ -106,10 +107,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (list.isEmpty()) close() else thread = list
     }
 
-    fun select(s: Source, f: ListFilter = if (s == Source.Unified) ListFilter.UNREAD else ListFilter.ALL) {
+    fun select(s: Source, f: ListFilter = if (s.base == Source.Unified) ListFilter.UNREAD else ListFilter.ALL) {
         source = s; filter = f; selection.clear(); close()
-        folder?.let { home = it.acc }
-        if (s !is Source.Search) search = ""
+        if (s.base !is Source.Search) search = ""
         viewModelScope.launch { val l = withContext(Dispatchers.IO) { db.conversations(s) }; if (source == s) { loaded = l; refresh(false) } }
     }
     fun changeFilter(f: ListFilter) { filter = f; loaded.firstOrNull { it.key == openKey }?.let { if (!matches(it)) close() } }
@@ -119,8 +119,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         search = q; searchJob?.cancel()
         searchJob = viewModelScope.launch {
             delay(250)
-            if (q.isBlank()) { if (source is Source.Search) back?.let { select(it) } }
-            else { if (source !is Source.Search) back = source; source = Source.Search(q); filter = ListFilter.ALL; val s = source!!
+            if (q.isBlank()) { if (source?.base is Source.Search) back?.let { select(it) } }
+            else { if (source?.base !is Source.Search) back = source; source = scoped(Source.Search(q)); filter = ListFilter.ALL; val s = source!!
                 val l = withContext(Dispatchers.IO) { db.conversations(s) }; if (source == s) { selection.clear(); if (l.none { it.key == openKey }) close(); show(l) } }
         }
     }
@@ -140,7 +140,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
     fun openMessage(id: Long) = viewModelScope.launch {
         val m = withContext(Dispatchers.IO) { db.message(id) } ?: return@launch
-        val s = Source.InFolder(m.folder); source = s; filter = ListFilter.ALL; home = m.acc; search = ""
+        val s = Source.InFolder(m.folder); source = s; filter = ListFilter.ALL; search = ""
         val l = withContext(Dispatchers.IO) { db.conversations(s) }
         loaded = l; l.firstOrNull { it.acc == m.acc && it.thread == m.thread }?.let { open(it, id) }
     }
@@ -148,16 +148,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refresh(all: Boolean) {
         val list = accounts ?: return
-        val f = folder
+        val f = folder; val only = (source as? Source.Within)?.acc
         engine.scope.launch {
+            if (only != null && !all) list.firstOrNull { it.id == only }?.let { engine.syncAccount(it, true) }
             if (f != null) list.firstOrNull { it.id == f.acc }?.let { engine.syncFolder(it, f.id) }
             if (all) list.forEach { a -> launch { engine.syncAccount(a, true) } }
         }
     }
-    /** Compte affiché sur un téléphone, où l'on n'en voit qu'un à la fois. */
-    private var home by mutableStateOf<Long?>(null)
-    val homeAccount get() = accounts?.let { l -> l.firstOrNull { it.id == (folder?.acc ?: home) } ?: l.firstOrNull() }
-    fun goHome(a: Account? = homeAccount) { a?.let { roleFolder(it.id, Role.INBOX) }?.let { select(Source.InFolder(it.id)) } }
+    // --- Le compte choisi, sur un téléphone ---
+
+    private val phone get() = getApplication<App>().resources.configuration.smallestScreenWidthDp < 600
+    /** Null quand on les a tous choisis. */
+    val chosen get() = accounts?.let { l -> if (l.size > 1 && prefs.phoneAccount == 0) null else l.firstOrNull { it.id.toInt() == prefs.phoneAccount } ?: l.firstOrNull() }
+    /** Le compte dont la liste montre les emails, ou null pour tous. */
+    val shownAccount get() = accounts?.let { l -> l.singleOrNull() ?: ((source as? Source.Within)?.acc ?: folder?.acc)?.let { id -> l.firstOrNull { it.id == id } } }
+    /** Limite une boîte au compte choisi. Sur tablette, elle les réunit toujours tous. */
+    fun scoped(s: Source): Source = chosen?.takeIf { phone && (accounts?.size ?: 0) > 1 }?.let { Source.Within(it.id, s) } ?: s
+    fun goHome() { val a = chosen; select(if (a == null) Source.Inboxes else Source.InFolder(roleFolder(a.id, Role.INBOX)?.id ?: return)) }
+    fun choose(a: Account?) {
+        prefs.phoneAccount = a?.id?.toInt() ?: 0
+        val s = source?.base
+        if (s == Source.Unified || s is Source.Smart) select(scoped(s), filter) else goHome()
+    }
+
+    private val growing get() = if (source == Source.Inboxes) folders.filter { it.role == Role.INBOX } else listOfNotNull(folder)
+    /** Reste-t-il des emails plus anciens à télécharger ? Avec un filtre, on n'en cherche pas sans fin. */
+    val hasMore get() = growing.any { it.uidValidity != 0L && it.want < it.total && (filter == ListFilter.ALL || it.want < 2000) }
     val unreadCount by derivedStateOf { folder?.unread ?: loaded.count { it.unread } }
 
     fun createFolder(a: Account, name: String) = viewModelScope.launch {
@@ -166,9 +182,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var more: Job? = null
     fun loadMore() {
-        val f = folder ?: return
-        if (more?.isActive == true || f.want >= f.total) return
-        more = viewModelScope.launch(Dispatchers.IO) { db.wantMore(f.id); accounts?.firstOrNull { it.id == f.acc }?.let { engine.syncFolder(it, f.id) } }
+        val l = growing.filter { it.uidValidity != 0L && it.want < it.total }
+        if (more?.isActive == true || l.isEmpty()) return
+        more = viewModelScope.launch(Dispatchers.IO) { for (f in l) launch { db.wantMore(f.id); accounts?.firstOrNull { it.id == f.acc }?.let { engine.syncFolder(it, f.id) } } }
     }
 
     // --- Actions ---
@@ -228,7 +244,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // --- Rédaction ---
 
-    fun currentAccount(): Account? = accounts?.let { l -> l.firstOrNull { it.id == (thread.firstOrNull()?.acc ?: folder?.acc ?: home) } ?: l.firstOrNull() }
+    fun currentAccount(): Account? = accounts?.let { l -> l.firstOrNull { it.id == (thread.firstOrNull()?.acc ?: (source as? Source.Within)?.acc ?: folder?.acc ?: chosen?.id?.takeIf { phone }) } ?: l.firstOrNull() }
     private fun signature(a: Account?) = a?.signature?.takeIf { it.isNotBlank() }?.let { "<br><div>-- <br>${android.text.TextUtils.htmlEncode(it).replace("\n", "<br>")}</div>" } ?: ""
 
     fun newMail(to: String = "", subject: String = "", body: String = "", cc: String = "", files: List<Uri> = emptyList()) {

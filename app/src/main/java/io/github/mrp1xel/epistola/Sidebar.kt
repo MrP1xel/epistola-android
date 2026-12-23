@@ -49,7 +49,7 @@ private class Row(
 private enum class Kind { SECTION, ACCOUNT, ENTRY, SMART_HEADER }
 
 /** Les dossiers de tous les comptes. Sur un téléphone, seulement ceux du compte [only], sans titre. */
-@Composable fun Sidebar(vm: MainViewModel, modifier: Modifier, onPick: () -> Unit, onSettings: () -> Unit, only: Account? = null) {
+@Composable fun Sidebar(vm: MainViewModel, modifier: Modifier, onPick: () -> Unit, onSettings: () -> Unit, only: Account? = null, phone: Boolean = false) {
     val accounts = if (only != null) listOf(only) else vm.accounts.orEmpty()
     val closed = remember { mutableStateMapOf<String, Boolean>() }
     var menu by remember { mutableStateOf<String?>(null) }
@@ -138,7 +138,7 @@ private enum class Kind { SECTION, ACCOUNT, ENTRY, SMART_HEADER }
     }
 
     Column(modifier.background(MaterialTheme.colorScheme.background)) {
-        if (only == null) Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (!phone) Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Epistola", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             IconButton({ vm.refresh(true) }) { Icon(Icons.Outlined.Refresh, "Actualiser") }
             IconButton(onSettings) { Icon(Icons.Outlined.Settings, "Préférences") }
@@ -182,7 +182,7 @@ private enum class Kind { SECTION, ACCOUNT, ENTRY, SMART_HEADER }
                     if (mark != null) { val h = if (mark) size.height - 2f else 2f; drawLine(line, Offset(12f, h), Offset(size.width - 12f, h), 3.dp.toPx()) }
                 }.alpha(if (dragged?.key == r.key) .45f else 1f)) {
                     when (r.kind) {
-                        Kind.ENTRY -> Entry(vm, r, closed, only != null) { if (dragged != null) return@Entry; r.source?.let { vm.select(it); onPick() } ?: run { closed[r.key] = closed[r.key] != true } }
+                        Kind.ENTRY -> Entry(vm, r, closed, phone) { if (dragged != null) return@Entry; r.source?.let { vm.select(it); onPick() } ?: run { closed[r.key] = closed[r.key] != true } }
                         else -> Header(vm, r, closed[r.key] == true, { if (dragged == null) closed[r.key] = closed[r.key] != true }) { editing = -1 to SmartMailbox("", vm.search) }
                     }
                     DropdownMenu(menu == r.key, { menu = null }) {
@@ -197,7 +197,7 @@ private enum class Kind { SECTION, ACCOUNT, ENTRY, SMART_HEADER }
                     }
                 }
             }
-            if (only != null) item(key = "new") { NewFolderLink(vm, only) { editing = -1 to SmartMailbox("", vm.search) } }
+            if (phone) item(key = "new") { NewFolderLink(vm, only) { editing = -1 to SmartMailbox("", vm.search) } }
         }
     }
 

@@ -58,10 +58,17 @@ data class SmartMailbox(val name: String, val query: String) {
 
 sealed interface Source {
     data class InFolder(val id: Long) : Source
+    /** Les boîtes de réception de tous les comptes. */
+    data object Inboxes : Source
+    /** Les mêmes, ouvertes sur les non lus. */
     data object Unified : Source
     data object Parcels : Source
     data class Smart(val box: SmartMailbox) : Source
     data class Search(val query: String) : Source
+    /** Une boîte qui réunit les comptes, limitée à un seul. */
+    data class Within(val acc: Long, val whole: Source) : Source
+
+    val base get() = if (this is Within) whole else this
 }
 
 enum class ListFilter { ALL, UNREAD, STARRED, IMPORTANT }
