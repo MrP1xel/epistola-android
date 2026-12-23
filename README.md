@@ -6,7 +6,7 @@
 
 Epistola réunit vos comptes email dans une interface à trois panneaux : dossiers, conversations, lecture. Elle parle directement à votre fournisseur de messagerie (IMAP et SMTP), sans serveur intermédiaire, sans publicité et sans traceur.
 
-**[Télécharger l'APK (version 1.0.0)](apk/epistola-1.0.0.apk)** · Android 8.0 ou plus récent · [Installer](#installer) · [Compiler soi-même](#compiler-lapk-soi-même) · [Confidentialité](PRIVACY.md)
+**[Télécharger l'APK (version 1.0.0)](https://github.com/MrP1xel/epistola-android/releases/download/v1.0.0/epistola-1.0.0.apk)** · [Toutes les versions](https://github.com/MrP1xel/epistola-android/releases) · Android 8.0 ou plus récent · [Installer](#installer) · [Compiler soi-même](#compiler-lapk-soi-même) · [Confidentialité](PRIVACY.md)
 
 ![Epistola sur une tablette : dossiers, conversations et lecture](docs/capture.png)
 
@@ -30,17 +30,17 @@ Epistola réunit vos comptes email dans une interface à trois panneaux : dossie
 
 ## Installer
 
-1. Sur la tablette, téléchargez [epistola-1.0.0.apk](apk/epistola-1.0.0.apk) (bouton **Download raw file** sur la page du fichier).
+1. Sur la tablette, ouvrez la page [Releases](https://github.com/MrP1xel/epistola-android/releases/latest) et touchez le fichier `.apk`, dans **Assets**.
 2. Ouvrez le fichier depuis **Téléchargements**.
 3. Android demande d'autoriser cette source : touchez **Paramètres**, activez l'autorisation, puis revenez en arrière.
 4. Touchez **Installer**. Vous pouvez ensuite retirer l'autorisation.
 
 Google Play Protect peut avertir que le développeur est inconnu, car l'application ne vient pas du Play Store. **Plus de détails** permet d'installer quand même. Ne le faites que si vous avez téléchargé l'APK depuis ce dépôt.
 
-Pour vérifier le fichier avant de l'installer :
+Pour vérifier le fichier avant de l'installer, téléchargez aussi `SHA256SUMS` dans le même dossier :
 
 ```bash
-sha256sum -c apk/SHA256SUMS
+sha256sum -c SHA256SUMS
 ```
 
 ### Par câble USB
@@ -48,7 +48,7 @@ sha256sum -c apk/SHA256SUMS
 Avec le débogage USB activé sur la tablette :
 
 ```bash
-adb install apk/epistola-1.0.0.apk
+adb install epistola-1.0.0.apk
 ```
 
 Sur les tablettes Xiaomi et Redmi, activez aussi **Installer via USB** dans les options pour les développeurs. Désactivez ces deux réglages après l'installation.
