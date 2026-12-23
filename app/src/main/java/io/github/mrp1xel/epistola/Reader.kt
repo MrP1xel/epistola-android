@@ -134,6 +134,7 @@ fun mailto(vm: MainViewModel, u: Uri) {
         val p = mail
         if (error != null) { Banner(Icons.Outlined.CloudOff, error!!, "Réessayer", { attempt++ }); return@Column }
         if (p == null) { LinearProgressIndicator(Modifier.fillMaxWidth().padding(12.dp)); return@Column }
+        addressKey(m.from)?.takeIf { m.role == Role.JUNK && it !in vm.prefs.accepted }?.let { a -> Banner(Icons.Outlined.Report, "Cet email est dans Spam. Si vous connaissez l'expéditeur :", "Toujours accepter", { vm.accept(a, true, setOf(m.id)) }) }
         val unsub = p.unsubscribe
         if (unsub != null && showUnsub) Banner(Icons.Outlined.Unsubscribe, "Cet email vient d'une liste de diffusion.", "Se désabonner", { openLink(ctx, vm, unsub) }) { showUnsub = false }
         if (p.hasRemoteImages && !images) Banner(Icons.Outlined.ImageNotSupported, "Les images distantes ne sont pas affichées.", "Afficher", { images = true })

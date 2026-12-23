@@ -175,6 +175,7 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "epistola.db", null, 2) {
 
     fun message(id: Long) = query("SELECT $cols FROM messages m JOIN folders f ON f.id=m.folder WHERE m.id=?", id, map = ::msg).firstOrNull()
     fun copies(m: Msg) = query("SELECT $cols $from AND m.acc=? AND m.mid=?", m.acc, m.mid, map = ::msg)
+    fun messagesIn(folder: Long) = query("SELECT $cols $from AND m.folder=?", folder, map = ::msg)
     fun messageIds(folder: Long) = query("SELECT id FROM messages WHERE folder=?", folder) { it.getLong(0) }
 
     class Local(val id: Long, val unread: Boolean, val star: Boolean, val important: Boolean, val answered: Boolean)

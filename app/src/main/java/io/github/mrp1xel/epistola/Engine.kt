@@ -83,7 +83,7 @@ private class Conn(val acc: Account, val tokens: TokenSource) {
     fun close() { val s = store; store = null; try { s?.close() } catch (_: Exception) {} }
 }
 
-class Engine(private val db: Db, private val filesDir: File, private val tokens: TokenSource) {
+class Engine(private val db: Db, private val filesDir: File, private val tokens: TokenSource, private val accepted: () -> Set<String> = { emptySet() }) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val status = MutableStateFlow<Map<Long, Status>>(emptyMap())
     /** Nouveaux messages arrivés dans une boîte de réception. */
@@ -126,12 +126,41 @@ class Engine(private val db: Db, private val filesDir: File, private val tokens:
                 try { syncFolder(a, store, f) } catch (e: FolderNotFoundException) { continue }
                 prefetch(store, f, 40)
             }
+            clearJunk(a, store, sync = !everything)
         }
     }
 
     suspend fun syncFolder(a: Account, id: Long): Boolean = tracked(a.id) {
         drain(a)
-        link(a).sync.use { store -> db.folder(id)?.takeIf { it.selectable }?.let { syncFolder(a, store, it); prefetch(store, it) } }
+        link(a).sync.use { store -> db.folder(id)?.takeIf { it.selectable }?.let { syncFolder(a, store, it); prefetch(store, it); if (it.role == Role.JUNK) clearJunk(a, store, sync = false) } }
+    }
+
+    /** Cherche tout de suite dans Spam les emails des expéditeurs acceptés, sur tous les comptes. */
+    fun clearJunk(chosen: Set<Long> = emptySet()) { for (a in db.accounts()) scope.launch { tracked(a.id) { drain(a); link(a).sync.use { clearJunk(a, it, true, chosen) } } } }
+
+    /** Emails déjà examinés : un même email ne sort de Spam qu'une fois, même si un autre logiciel l'y remet. */
+    private val examined = ConcurrentHashMap.newKeySet<String>()
+
+    /** Remet dans la boîte de réception les emails des expéditeurs acceptés que le serveur a classés en spam, sauf adresse imitée. [chosen] : ceux que l'utilisateur a désignés. */
+    private suspend fun clearJunk(a: Account, store: IMAPStore, sync: Boolean, chosen: Set<Long> = emptySet()) {
+        val ok = accepted(); if (ok.isEmpty()) return
+        val folders = db.folders(a.id).filter { it.selectable }
+        val junk = folders.firstOrNull { it.role == Role.JUNK } ?: return
+        val inbox = folders.firstOrNull { it.role == Role.INBOX } ?: return
+        if (sync) syncFolder(a, store, junk)
+        val new = db.messagesIn(junk.id).filter { addressKey(it.from) in ok && (it.id in chosen || "${it.acc}|${it.mid}" !in examined) }
+        if (new.isEmpty()) return
+        val jf = store.getFolder(junk.path) as IMAPFolder
+        jf.open(javax.mail.Folder.READ_ONLY)
+        val found = try {
+            new.filter { m -> m.id in chosen || jf.getMessageByUID(m.uid)?.let { !HeaderTools.forged(it.getHeader("Authentication-Results")?.toList().orEmpty()) } == true }
+        } finally { try { if (jf.isOpen) jf.close(false) } catch (_: Exception) {} }
+        new.forEach { examined += "${it.acc}|${it.mid}" }
+        if (found.isEmpty()) return
+        db.enqueue(found, OpType.MOVE, inbox.path)
+        drain(a)
+        // Relue après le déplacement : les emails arrivent comme des nouveaux, avec leur notification
+        db.folder(inbox.id)?.let { syncFolder(a, store, it); prefetch(store, it) }
     }
 
     private val names = mapOf(

@@ -32,6 +32,11 @@ object HeaderTools {
             parts.any { it.startsWith("dkim=pass") && (same(it, "header\\.d") || same(it, "header\\.i")) }
     }
 
+    /** Le domaine demande lui-même d'écarter cet email : c'est sans doute une adresse imitée. */
+    fun forged(headers: List<String>): Boolean = headers.any { h ->
+        Regex("\\bdmarc=fail\\b[^;]*?\\b(p|action)=(quarantine|reject|oreject)\\b", RegexOption.IGNORE_CASE).containsMatchIn(h.replace(Regex("\\s+"), " "))
+    }
+
     private val secondLevel = setOf("co", "com", "org", "net", "gov", "gouv", "ac", "edu", "asso", "or", "ne", "go", "gob", "nom", "ltd", "plc", "me", "tm")
     fun baseDomain(d: String): String? {
         val p = d.trim().trim('.').lowercase().split(".")

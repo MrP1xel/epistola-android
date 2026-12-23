@@ -46,6 +46,14 @@ class Prefs(ctx: Context) {
         sp.edit().putString("smart-mailboxes", JSONArray(l.map { JSONArray(listOf(it.name, it.query)) }).toString()).apply()
     }
 
+    /** Expéditeurs dont les emails ne restent jamais dans Spam. */
+    var accepted by mutableStateOf(sp.getStringSet("accepted-senders", null).orEmpty().toSet()); private set
+    fun accept(address: String, on: Boolean) {
+        val a = addressKey(address) ?: return
+        accepted = if (on) accepted + a else accepted - a
+        sp.edit().putStringSet("accepted-senders", accepted).apply()
+    }
+
     val colors = mutableStateMapOf<String, String>().apply {
         val o = JSONObject(sp.getString("folder-colors", "{}")!!); o.keys().forEach { put(it, o.getString(it)) }
     }

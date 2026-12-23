@@ -153,6 +153,10 @@ fun shortDate(t: Long): String {
             item(if (imp) "Retirer le tag Important" else "Marquer comme important", Icons.Outlined.PriorityHigh) { vm.setImportant(t, !imp) }
             if (t.map { it.acc }.distinct().size == 1) item("Déplacer vers…", Icons.AutoMirrored.Outlined.DriveFileMove) { askMove(t) }
             if (!inTrash && t.all { vm.roleFolder(it.acc, Role.JUNK) != null }) item("Signaler comme spam", Icons.Outlined.Report) { vm.junk(t) }
+            t.singleOrNull()?.let { c -> vm.senderOf(c)?.let { a ->
+                val on = a in vm.prefs.accepted
+                item(if (on) "Ne plus toujours accepter cet expéditeur" else "Toujours accepter cet expéditeur", if (on) Icons.Outlined.RemoveModerator else Icons.Outlined.VerifiedUser) { vm.accept(a, !on, c.msgs.filter { addressKey(it.from) == a }.map { it.id }.toSet()) }
+            } }
             if (print != null) item("Imprimer", Icons.Outlined.Print, print)
         }
     }

@@ -229,11 +229,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (ops.isEmpty()) return@launch
             if (next == null) close()
             selection.clear()
+            // Classer soi-même en spam l'emporte : sinon l'email reviendrait aussitôt
+            l.filter { dest(it)?.role == Role.JUNK }.forEach { c -> senderOf(c)?.let { prefs.accept(it, false) } }
             val n = l.size
             notice = Notice(if (n == 1) "Conversation $what" else if (what.startsWith("mise")) "$n conversations mises à la corbeille" else "$n conversations ${what}s", undo = { viewModelScope.launch(Dispatchers.IO) { db.undo(ops) } })
             l.groupBy { it.acc }.forEach { (acc, cs) -> engine.push(acc, 6200, cs.mapNotNull { dest(it)?.id }.toSet()) }
         }
     }
+    // --- Expéditeurs acceptés ---
+
+    /** La personne qui écrit dans une conversation, jamais soi-même. */
+    fun senderOf(c: Conversation): String? { val mine = accounts.orEmpty().map { it.email.lowercase() }; return c.msgs.firstNotNullOfOrNull { m -> addressKey(m.from)?.takeIf { it !in mine || m.role == Role.JUNK } } }
+    /** [chosen] : les emails sur lesquels l'option a été touchée, sortis de Spam dans tous les cas. */
+    fun accept(address: String, on: Boolean, chosen: Set<Long> = emptySet()) {
+        prefs.accept(address, on)
+        notice = Notice(if (on) "Les emails de $address iront toujours dans la boîte de réception" else "$address n'est plus toujours accepté")
+        if (on) viewModelScope.launch(Dispatchers.IO) { engine.clearJunk(chosen) }
+    }
+
     fun archive(l: List<Conversation>) = move(l.filter { canArchive(it) }, "archivée") { archiveRole(it.acc) }
     fun trash(l: List<Conversation>) = move(l, "mise à la corbeille") { roleFolder(it.acc, Role.TRASH) }
     fun junk(l: List<Conversation>) = move(l, "signalée") { roleFolder(it.acc, Role.JUNK) }

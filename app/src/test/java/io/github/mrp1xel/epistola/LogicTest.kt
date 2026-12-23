@@ -12,6 +12,18 @@ class LogicTest {
         assertEquals(6, Query.toSql("mot").second.size)
         assertTrue(SmartMailbox("x", "is: unread from:a").onlyUnread)
     }
+    @Test fun acceptedSenders() {
+        assertEquals("alice@exemple.fr", addressKey(" Alice@Exemple.FR "))
+        assertEquals("alice@exemple.fr", addressKey("Alice <alice@exemple.fr>"))
+        for (bad in listOf("", "alice", "@exemple.fr", "alice@exemple", "a@b.fr, c@d.fr")) assertNull(bad, addressKey(bad))
+    }
+    @Test fun forgedSenders() {
+        assertTrue(HeaderTools.forged(listOf("mx.google.com; spf=fail smtp.mailfrom=a@b.fr;\r\n dmarc=fail (p=REJECT sp=REJECT dis=NONE) header.from=b.fr")))
+        assertTrue(HeaderTools.forged(listOf("spf=fail; dmarc=fail action=quarantine header.from=b.fr")))
+        assertFalse(HeaderTools.forged(listOf("mx.google.com; dmarc=fail (p=NONE sp=NONE dis=NONE) header.from=exemple.fr")))
+        assertFalse(HeaderTools.forged(listOf("mx.google.com; dmarc=pass (p=REJECT) header.from=b.fr")))
+        assertFalse(HeaderTools.forged(emptyList()))
+    }
     @Test fun unsubscribe() {
         assertEquals("https://e.com/u", HeaderTools.unsubscribe("<mailto:a@e.com>, <https://e.com/u>"))
         assertEquals("mailto:a@e.com?subject=x", HeaderTools.unsubscribe("<mailto:a@e.com?subject=x>"))

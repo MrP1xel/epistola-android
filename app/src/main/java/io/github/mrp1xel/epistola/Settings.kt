@@ -63,7 +63,7 @@ import kotlinx.coroutines.launch
                 Column(Modifier.clip(RoundedCornerShape(10.dp)).then(if (on) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.primary.copy(alpha = .15f)) else Modifier)
                     .clickable { p.theme = t?.id ?: "" }.padding(8.dp).width(112.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Preview(t ?: if (androidx.compose.foundation.isSystemInDarkTheme()) SYSTEM_DARK else SYSTEM_LIGHT)
-                    Text(t?.name ?: "Tablette", Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+                    Text(t?.name ?: "Appareil", Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                 }
             }
         }
@@ -102,6 +102,16 @@ import kotlinx.coroutines.launch
         Toggle("Toujours afficher les images distantes", "Elles peuvent prévenir l'expéditeur que vous avez ouvert l'email.", p.remoteImages) { p.remoteImages = it }
         Toggle("Logo des expéditeurs authentifiés", "Téléchargé depuis le domaine de l'expéditeur.", p.logos) { p.logos = it }
         Toggle("Notifications", "Android vérifie les nouveaux messages environ toutes les 15 minutes quand Epistola est fermé.", p.notifications) { p.notifications = it }
+        Section("Expéditeurs acceptés")
+        Text("Leurs emails classés en spam reviennent dans la boîte de réception, sur tous vos comptes. Un email dont l'adresse semble imitée y reste.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        p.accepted.sorted().forEach { a ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { Text(a, Modifier.weight(1f)); IconButton({ p.accept(a, false) }) { Icon(Icons.Outlined.Close, "Retirer $a") } }
+        }
+        var sender by remember { mutableStateOf("") }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(sender, { sender = it }, Modifier.weight(1f), label = { Text("Adresse email") }, singleLine = true, keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Email))
+            TextButton({ addressKey(sender)?.let { vm.accept(it, true) }; sender = "" }, enabled = addressKey(sender) != null) { Text("Ajouter") }
+        }
         Section("À propos")
         Text("Epistola ${BuildConfig.VERSION_NAME}", fontWeight = FontWeight.Bold)
         Text("Logiciel libre inspiré de Geary, non affilié au projet Geary ni à GNOME.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

@@ -77,5 +77,8 @@ enum class OpType { READ, UNREAD, STAR, UNSTAR, IMPORTANT, UNIMPORTANT, MOVE, DE
 
 data class Op(val id: Long, val acc: Long, val folder: Long, val uid: Long, val msg: Long, val type: OpType, val arg: String)
 
+/** L'adresse telle qu'on la compare, ou null si ce n'en est pas une. Accepte aussi « Nom <adresse> ». */
+fun addressKey(s: String): String? = s.substringAfterLast('<').substringBefore('>').trim().lowercase().takeIf { Regex("[^\\s@<>,;]+@[^\\s@<>,;]+\\.[^\\s@<>,;.]+").matches(it) }
+
 private val marks = Regex("\\p{Mn}+")
 fun String.fold(): String = Normalizer.normalize(this, Normalizer.Form.NFD).replace(marks, "").lowercase()

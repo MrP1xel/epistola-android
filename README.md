@@ -20,6 +20,7 @@ Epistola réunit vos comptes email dans une interface à trois panneaux sur tabl
 - Ajout d'un compte Google déjà présent sur l'appareil, sans mot de passe
 - Plusieurs comptes IMAP, boîtes de réception réunies et boîtes intelligentes
 - Conversations, recherche (`from:`, `subject:`, `is:unread`…), brouillons et pièces jointes
+- « Toujours accepter cet expéditeur » : ses emails classés en spam reviennent dans la boîte de réception, sauf si son adresse semble imitée
 - Glisser pour archiver ou supprimer, avec annulation
 - Thèmes de couleurs, polices, couleurs de dossiers
 - Images distantes bloquées par défaut, désabonnement, logos des expéditeurs authentifiés
