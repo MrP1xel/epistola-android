@@ -30,6 +30,12 @@ Les images distantes des emails : bloquées par défaut. Si vous les affichez, l
 
 Le lien de désabonnement d'un email : seulement si vous demandez le désabonnement.
 
+## Données de votre compte Google
+
+Si vous ajoutez un compte Google de la tablette, Epistola demande l'accès à Gmail pour une seule raison : lire, classer, envoyer et supprimer vos emails quand vous le demandez, depuis l'application. Ces données restent sur votre appareil et chez Google. Elles ne sont ni transmises aux auteurs ou à d'autres services, ni vendues, ni utilisées pour la publicité ou pour entraîner une intelligence artificielle, et aucune personne ne les lit à part vous.
+
+L'utilisation des informations reçues des API Google respecte les règles de Google sur les données utilisateur (Google API Services User Data Policy), y compris l'usage limité (Limited Use).
+
 ## Autorisations
 
 Internet et état du réseau : pour la messagerie. Notifications : pour vous prévenir des nouveaux emails, si vous l'acceptez. Démarrage de l'appareil et maintien en éveil : pour vérifier les nouveaux emails en arrière-plan, environ toutes les 15 minutes.
