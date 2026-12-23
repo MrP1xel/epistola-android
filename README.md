@@ -15,6 +15,7 @@ Epistola réunit vos comptes email dans une interface à trois panneaux : dossie
 ## Fonctions
 
 - Trois panneaux redimensionnables, deux en portrait
+- Ajout d'un compte Google déjà présent sur la tablette, sans mot de passe
 - Plusieurs comptes IMAP, boîtes de réception réunies et boîtes intelligentes
 - Conversations, recherche (`from:`, `subject:`, `is:unread`…), brouillons et pièces jointes
 - Glisser pour archiver ou supprimer, avec annulation
@@ -24,7 +25,7 @@ Epistola réunit vos comptes email dans une interface à trois panneaux : dossie
 ## Limites connues
 
 - Outlook, Hotmail et Microsoft 365 ne fonctionnent pas : ils exigent une connexion OAuth.
-- Gmail, Yahoo et iCloud demandent un mot de passe d'application.
+- Yahoo et iCloud demandent un mot de passe d'application, et Gmail aussi si vous ne passez pas par le compte de la tablette.
 - La recherche porte sur les messages déjà téléchargés.
 - L'interface est en français uniquement.
 
@@ -54,6 +55,10 @@ adb install epistola-1.0.0.apk
 Sur les tablettes Xiaomi et Redmi, activez aussi **Installer via USB** dans les options pour les développeurs. Désactivez ces deux réglages après l'installation.
 
 ### Ajouter un compte
+
+**Choisir un compte de la tablette** ouvre la liste des comptes connus d'Android. Un compte Google se connecte sans mot de passe, après votre accord. Pour les autres, l'adresse et les serveurs connus sont remplis, mais Android ne transmet jamais le mot de passe : il reste à le saisir.
+
+Sinon, saisissez l'adresse :
 
 | Fournisseur | Mot de passe à utiliser |
 |---|---|
@@ -113,7 +118,21 @@ L'APK signé est dans `app/build/outputs/apk/release/`. Sans clé, il porte le s
 
 Gardez votre clé et ne la publiez jamais : sans elle, impossible de mettre à jour une version déjà installée. Votre clé étant différente de celle de l'APK de ce dépôt, désinstallez l'une des versions avant d'installer l'autre.
 
-### 4. Lancer les tests
+### 4. Autoriser la connexion par compte Google
+
+Google n'accepte que les applications déclarées dans sa console. Sans cette étape, tout fonctionne sauf la connexion sans mot de passe.
+
+1. Dans la [console Google Cloud](https://console.cloud.google.com/auth/overview), créez un projet, configurez l'écran de consentement (audience externe) et activez l'API Gmail.
+2. Dans **Clients**, créez un client OAuth de type **Android** avec le nom de package `io.github.mrp1xel.epistola` et l'empreinte SHA-1 de votre clé :
+
+   ```bash
+   keytool -list -v -keystore ~/cle-epistola/release.jks -alias epistola
+   ```
+3. Dans **Audience**, passez l'application en production. En mode test, seuls les utilisateurs déclarés peuvent se connecter.
+
+Il n'y a aucun identifiant à copier dans le code. Tant que Google n'a pas validé l'application, il affiche un avertissement à la connexion et limite le nombre d'utilisateurs à 100.
+
+### 5. Lancer les tests
 
 ```bash
 ./gradlew :app:testReleaseUnitTest
@@ -125,6 +144,7 @@ Gardez votre clé et ne la publiez jamais : sans elle, impossible de mettre à j
 |---|---|
 | `Engine.kt` | IMAP et SMTP : synchronisation, IDLE, actions en attente, envoi |
 | `Db.kt` | Base SQLite : comptes, dossiers, messages, conversations, compteurs |
+| `DeviceAccounts.kt` | Comptes de la tablette et jetons de connexion Google |
 | `Mime.kt` | Lecture et fabrication des messages |
 | `Query.kt`, `HeaderTools.kt` | Recherche, désabonnement, authentification, liens vidéo et cartes |
 | `MainViewModel.kt` | État de l'interface et actions |

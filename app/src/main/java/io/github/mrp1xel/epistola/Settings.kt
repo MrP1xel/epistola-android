@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 package io.github.mrp1xel.epistola
 
+import android.accounts.AccountManager
+import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
@@ -20,6 +24,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -28,6 +33,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentType
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -142,15 +149,51 @@ private val providers = listOf(
 
 @Composable fun AccountScreen(vm: MainViewModel, a: Account?, close: (() -> Unit)?) {
     val scope = rememberCoroutineScope(); val ctx = LocalContext.current
-    var email by remember { mutableStateOf(a?.email ?: "") }; var password by remember { mutableStateOf(a?.password ?: "") }; var sender by remember { mutableStateOf(a?.sender ?: "") }
+    var email by remember { mutableStateOf(a?.email ?: "") }; var password by remember { mutableStateOf(a?.password ?: "") }; var sender by remember { mutableStateOf(a?.sender ?: vm.accounts?.firstOrNull()?.sender ?: "") }
     var name by remember { mutableStateOf(a?.name ?: "") }; var user by remember { mutableStateOf(a?.user ?: "") }; var signature by remember { mutableStateOf(a?.signature ?: "") }
     var ih by remember { mutableStateOf(a?.imap?.host ?: "") }; var ip by remember { mutableStateOf("${a?.imap?.port ?: 993}") }; var isec by remember { mutableStateOf(a?.imap?.security ?: Security.SSL) }
     var sh by remember { mutableStateOf(a?.smtp?.host ?: "") }; var sp by remember { mutableStateOf("${a?.smtp?.port ?: 465}") }; var ssec by remember { mutableStateOf(a?.smtp?.security ?: Security.SSL) }
     var advanced by remember { mutableStateOf(a != null) }; var touched by remember { mutableStateOf(a != null) }
     var busy by remember { mutableStateOf(false) }; var error by remember { mutableStateOf<String?>(null) }; var show by remember { mutableStateOf(false) }; var remove by remember { mutableStateOf(false) }
     val domain = email.substringAfter('@', "").trim().lowercase()
-    val provider = providers.firstOrNull { domain in it.domains }
-    LaunchedEffect(domain) {
+    var auth by remember { mutableStateOf(a?.auth ?: "") }
+    var picked by remember { mutableStateOf<String?>(null) } // compte Google choisi, y compris avec un domaine d'entreprise
+    var hint by remember { mutableStateOf<String?>(null) }
+    val gmail = providers[0]
+    val provider = providers.firstOrNull { domain in it.domains } ?: gmail.takeIf { picked != null && email.trim() == picked }
+    val activity = LocalActivity.current
+
+    suspend fun save() {
+        val e = email.trim()
+        busy = true; error = null
+        try {
+            if (auth.isNotEmpty()) ctx.app.deviceAccounts.authorize(activity ?: return, a?.user ?: e)
+            // Google affiche ses mots de passe d'application avec des espaces, qui n'en font pas partie
+            val pw = if (auth.isNotEmpty()) "" else if (provider === gmail) password.replace(" ", "") else password
+            val google = auth.isNotEmpty() && a == null
+            vm.saveAccount((a ?: Account(0, "", "", "", Server("", 0, isec), Server("", 0, ssec), "", "")).copy(name = name.ifBlank { e }, email = e, sender = sender.trim(),
+                imap = if (google) Server(gmail.imap, 993, Security.SSL) else Server(ih.trim(), ip.toIntOrNull() ?: 993, isec),
+                smtp = if (google) Server(gmail.smtp, gmail.smtpPort, Security.SSL) else Server(sh.trim(), sp.toIntOrNull() ?: 465, ssec),
+                user = if (google) e else user.trim().ifBlank { e }, password = pw, signature = signature, auth = auth))
+            close?.invoke()
+        } catch (x: Exception) {
+            if (x is kotlinx.coroutines.CancellationException) throw x
+            error = x.message ?: explain(x)
+            if (a == null) auth = "" // le formulaire reste utilisable avec un mot de passe
+        } finally { busy = false }
+    }
+    val choose = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val chosen = r.data?.getStringExtra(AccountManager.KEY_ACCOUNT_NAME) ?: return@rememberLauncherForActivityResult
+        val type = r.data?.getStringExtra(AccountManager.KEY_ACCOUNT_TYPE)
+        error = null; hint = null; picked = null
+        when {
+            '@' !in chosen -> error = "« $chosen » n'est pas une adresse email. Choisissez un autre compte ou saisissez l'adresse."
+            vm.accounts.orEmpty().any { it.email.equals(chosen, true) } -> error = "$chosen est déjà dans Epistola."
+            type == DeviceAccounts.GOOGLE -> { email = chosen; picked = chosen; auth = type; scope.launch { save() } }
+            else -> { email = chosen; hint = "Adresse reprise de la tablette. Android ne transmet pas le mot de passe de ce compte : il reste à le saisir." }
+        }
+    }
+    LaunchedEffect(domain, provider) {
         if (!touched && '.' in domain) {
             ih = provider?.imap ?: "imap.$domain"; sh = provider?.smtp ?: "smtp.$domain"; ip = "993"; isec = Security.SSL
             sp = "${provider?.smtpPort ?: 465}"; ssec = if (provider?.smtpPort == 587) Security.STARTTLS else Security.SSL
@@ -160,14 +203,21 @@ private val providers = listOf(
         if (close == null) Column(Modifier.fillMaxWidth().padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Image(painterResource(R.drawable.epistola_logo), null, Modifier.size(96.dp)); Text("Bienvenue dans Epistola", style = MaterialTheme.typography.headlineSmall)
         }
-        @Composable fun field(l: String, v: String, k: KeyboardType = KeyboardType.Text, secret: Boolean = false, m: Modifier = Modifier.fillMaxWidth(), lines: Int = 1, f: (String) -> Unit) =
-            OutlinedTextField(v, f, m, label = { Text(l) }, singleLine = lines == 1, minLines = lines, keyboardOptions = KeyboardOptions(keyboardType = k, autoCorrectEnabled = if (k == KeyboardType.Text) null else false),
+        if (a == null) {
+            Button({ try { choose.launch(ctx.app.deviceAccounts.chooser()) } catch (_: android.content.ActivityNotFoundException) { error = "Cette tablette ne propose pas de choisir un compte." } }, Modifier.fillMaxWidth(), enabled = !busy) {
+                Icon(Icons.Outlined.AccountCircle, null); Text("  Choisir un compte de la tablette")
+            }
+            Text("Pour un compte Google, aucun mot de passe à saisir. Sinon, remplissez le formulaire :", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            hint?.let { Text(it) }
+        }
+        @Composable fun field(l: String, v: String, k: KeyboardType = KeyboardType.Text, secret: Boolean = false, m: Modifier = Modifier.fillMaxWidth(), lines: Int = 1, fill: ContentType? = null, f: (String) -> Unit) =
+            OutlinedTextField(v, f, if (fill != null) m.semantics { contentType = fill } else m, label = { Text(l) }, singleLine = lines == 1, minLines = lines, keyboardOptions = KeyboardOptions(keyboardType = k, autoCorrectEnabled = if (k == KeyboardType.Text) null else false),
                 visualTransformation = if (secret && !show) PasswordVisualTransformation() else VisualTransformation.None,
                 trailingIcon = if (secret) { { IconButton({ show = !show }) { Icon(if (show) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, if (show) "Masquer" else "Afficher") } } } else null)
         field("Votre nom", sender) { sender = it }
-        field("Adresse email", email, KeyboardType.Email) { email = it }
-        provider?.help?.let { h -> Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primary.copy(alpha = .14f), RoundedCornerShape(8.dp)).padding(12.dp)) { Text(h); provider.url?.let { u -> TextButton({ openLink(ctx, vm, u) }) { Text("Créer ce mot de passe") } } } }
-        field("Mot de passe", password, KeyboardType.Password, true) { password = it }
+        field("Adresse email", email, KeyboardType.Email, fill = ContentType.EmailAddress) { email = it }
+        if (auth.isNotEmpty()) Text("Connexion par le compte Google de la tablette, sans mot de passe.") else provider?.help?.let { h -> Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primary.copy(alpha = .14f), RoundedCornerShape(8.dp)).padding(12.dp)) { Text(h); provider.url?.let { u -> TextButton({ openLink(ctx, vm, u) }) { Text("Créer ce mot de passe") } } } }
+        if (auth.isEmpty()) field("Mot de passe", password, KeyboardType.Password, true, fill = ContentType.Password) { password = it }
         TextButton({ advanced = !advanced }) { Icon(if (advanced) Icons.Outlined.ExpandMore else Icons.Outlined.ChevronRight, null); Text("Serveurs et options") }
         if (advanced) {
             @Composable fun server(t: String, h: String, p: String, s: Security, set: (String, String, Security) -> Unit) = Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -178,25 +228,13 @@ private val providers = listOf(
             server("Réception (IMAP)", ih, ip, isec) { h, p, s -> touched = true; ih = h; ip = p; isec = s }
             server("Envoi (SMTP)", sh, sp, ssec) { h, p, s -> touched = true; sh = h; sp = p; ssec = s }
             if (isec == Security.NONE || ssec == Security.NONE) Text("Sans chiffrement, votre mot de passe et vos emails circulent en clair sur le réseau.", color = MaterialTheme.colorScheme.error)
-            field("Identifiant (l'adresse email par défaut)", user) { user = it }
+            if (auth.isEmpty()) field("Identifiant (l'adresse email par défaut)", user) { user = it }
             field("Nom du compte dans Epistola", name) { name = it }
             field("Signature", signature, lines = 3) { signature = it }
         }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-            Button({
-                busy = true; error = null
-                scope.launch {
-                    val e = email.trim()
-                    try {
-                        // Google affiche ses mots de passe d'application avec des espaces, qui n'en font pas partie
-                        val pw = if (domain in providers[0].domains) password.replace(" ", "") else password
-                        vm.saveAccount((a ?: Account(0, "", "", "", Server("", 0, isec), Server("", 0, ssec), "", "")).copy(name = name.ifBlank { e }, email = e, sender = sender.trim(), imap = Server(ih.trim(), ip.toIntOrNull() ?: 993, isec),
-                            smtp = Server(sh.trim(), sp.toIntOrNull() ?: 465, ssec), user = user.trim().ifBlank { e }, password = pw, signature = signature))
-                        close?.invoke()
-                    } catch (x: Exception) { error = x.message ?: explain(x) } finally { busy = false }
-                }
-            }, enabled = !busy && '@' in email && password.isNotEmpty() && ih.isNotBlank() && sh.isNotBlank()) { Text(if (busy) "Vérification…" else if (a == null) "Ajouter" else "Enregistrer") }
+            Button({ scope.launch { save() } }, enabled = !busy && '@' in email && (password.isNotEmpty() || auth.isNotEmpty()) && ih.isNotBlank() && sh.isNotBlank()) { Text(if (busy) "Vérification…" else if (a == null) "Ajouter" else "Enregistrer") }
             if (busy) CircularProgressIndicator(Modifier.size(24.dp))
             Spacer(Modifier.weight(1f))
             if (a != null) TextButton({ remove = true }) { Text("Retirer ce compte", color = MaterialTheme.colorScheme.error) }

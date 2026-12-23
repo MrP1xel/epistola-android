@@ -10,6 +10,8 @@ Vos comptes, vos emails, vos pièces jointes téléchargées et vos réglages so
 
 Vos mots de passe sont chiffrés avec une clé conservée par Android (Keystore). Les emails eux-mêmes ne reçoivent pas de chiffrement supplémentaire : ils sont protégés par celui de l'appareil.
 
+Les comptes déjà présents sur la tablette : Epistola ne voit que celui que vous choisissez dans la fenêtre d'Android, et jamais son mot de passe. Pour un compte Google, Android lui remet un jeton temporaire, limité à Gmail, qui n'est pas enregistré. Vous pouvez retirer cet accès dans les réglages de votre compte Google.
+
 Retirer un compte efface ses emails de l'appareil, pas du serveur. Désinstaller l'application efface tout.
 
 # Ce que l'application contacte

@@ -16,7 +16,7 @@ class NewMsg(
     val answered: Boolean, val attachments: List<String>, val size: Long,
 )
 
-class Db(ctx: Context) : SQLiteOpenHelper(ctx, "epistola.db", null, 1) {
+class Db(ctx: Context) : SQLiteOpenHelper(ctx, "epistola.db", null, 2) {
     private val mailDir = File(ctx.filesDir, "mail").apply { mkdirs() }
 
     /** Augmente à chaque modification : l'interface relit alors ce qu'elle affiche. */
@@ -28,7 +28,7 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "epistola.db", null, 1) {
     override fun onCreate(db: SQLiteDatabase) {
         """
         CREATE TABLE accounts(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, email TEXT, sender TEXT, ihost TEXT, iport INT, isec TEXT,
-          shost TEXT, sport INT, ssec TEXT, user TEXT, secret TEXT, signature TEXT, pos INT, color INT);
+          shost TEXT, sport INT, ssec TEXT, user TEXT, secret TEXT, signature TEXT, pos INT, color INT, auth TEXT);
         CREATE TABLE folders(id INTEGER PRIMARY KEY AUTOINCREMENT, acc INT REFERENCES accounts(id) ON DELETE CASCADE, path TEXT, name TEXT, parent TEXT,
           role TEXT, unread INT DEFAULT 0, total INT DEFAULT 0, sel INT, uidv INT DEFAULT 0, lastuid INT DEFAULT 0, want INT, pos INT DEFAULT 100000, UNIQUE(acc,path));
         CREATE TABLE messages(id INTEGER PRIMARY KEY AUTOINCREMENT, acc INT REFERENCES accounts(id) ON DELETE CASCADE,
@@ -43,7 +43,9 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "epistola.db", null, 1) {
         """.trimIndent().split(";").forEach { db.execSQL(it) }
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {}
+    override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {
+        if (old < 2) db.execSQL("ALTER TABLE accounts ADD COLUMN auth TEXT")
+    }
 
     fun rawFile(id: Long) = File(mailDir, "$id.eml")
 
@@ -67,7 +69,7 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "epistola.db", null, 1) {
         fun i(n: String) = c.getInt(c.getColumnIndexOrThrow(n))
         Account(i("id").toLong(), s("name"), s("email"), s("sender"),
             Server(s("ihost"), i("iport"), Security.valueOf(s("isec"))), Server(s("shost"), i("sport"), Security.valueOf(s("ssec"))),
-            s("user"), Secrets.decrypt(s("secret")), s("signature"), i("pos"), i("color"))
+            s("user"), Secrets.decrypt(s("secret")), s("signature"), i("pos"), i("color"), s("auth"))
     }
 
     fun saveAccount(a: Account): Long {
@@ -75,7 +77,7 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "epistola.db", null, 1) {
             put("name", a.name); put("email", a.email); put("sender", a.sender)
             put("ihost", a.imap.host); put("iport", a.imap.port); put("isec", a.imap.security.name)
             put("shost", a.smtp.host); put("sport", a.smtp.port); put("ssec", a.smtp.security.name)
-            put("user", a.user); put("secret", Secrets.encrypt(a.password)); put("signature", a.signature)
+            put("user", a.user); put("secret", Secrets.encrypt(a.password)); put("signature", a.signature); put("auth", a.auth)
         }
         val id = if (a.id == 0L) {
             val n = query("SELECT COALESCE(MAX(pos),-1)+1, COALESCE(MAX(color),-1)+1 FROM accounts") { it.getInt(0) to it.getInt(1) }.first()

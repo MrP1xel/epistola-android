@@ -11,6 +11,8 @@ data class Account(
     val id: Long = 0, val name: String, val email: String, val sender: String,
     val imap: Server, val smtp: Server, val user: String, val password: String,
     val signature: String = "", val position: Int = 0, val color: Int = 0,
+    /** Type du compte Android qui fournit la connexion (« com.google »), ou vide si elle se fait par mot de passe. */
+    val auth: String = "",
 ) {
     val isGmail get() = imap.host.endsWith("gmail.com") || imap.host.endsWith("googlemail.com")
 }

@@ -20,7 +20,8 @@ import java.util.concurrent.TimeUnit
 class App : Application() {
     val db by lazy { Db(this) }
     val prefs by lazy { Prefs(this) }
-    val engine by lazy { Engine(db, filesDir) }
+    val deviceAccounts by lazy { DeviceAccounts(this) }
+    val engine by lazy { Engine(db, filesDir, deviceAccounts) }
     val logos by lazy { SenderLogos(File(cacheDir, "sender-logos"), engine.scope) }
     @Volatile var visible = false
 

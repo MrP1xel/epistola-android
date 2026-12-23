@@ -42,27 +42,38 @@ private fun props(s: Server, proto: String, idle: Boolean = false) = Properties(
     put("$p.peek", "true"); put("$p.fetchsize", "262144"); put("$p.connectionpoolsize", "1")
 }
 
-private fun openStore(a: Account, idle: Boolean = false): IMAPStore {
-    val proto = if (a.imap.security == Security.SSL) "imaps" else "imap"
-    val store = Session.getInstance(props(a.imap, proto, idle)).getStore(proto) as IMAPStore
-    store.connect(a.imap.host, a.imap.port, a.user, a.password)
-    return store
+/** Connecte avec le mot de passe, ou avec un jeton du compte Android ; un jeton refusé est renouvelé une fois. */
+internal fun <T> signedIn(a: Account, tokens: TokenSource, connect: (String) -> T): T {
+    if (a.auth.isEmpty()) return connect(a.password)
+    val token = tokens(a, null)
+    return try { connect(token) } catch (e: AuthenticationFailedException) {
+        val fresh = tokens(a, token)
+        try { connect(fresh) } catch (e: AuthenticationFailedException) { throw SignInException("Connexion refusée par le serveur (${e.message})") }
+    }
 }
 
-private fun <T> transport(a: Account, block: (Transport) -> T): T {
+private fun Properties.oauth(a: Account, proto: String) = apply { if (a.auth.isNotEmpty()) put("mail.$proto.auth.mechanisms", "XOAUTH2") }
+
+internal fun openStore(a: Account, tokens: TokenSource, idle: Boolean = false): IMAPStore {
+    val proto = if (a.imap.security == Security.SSL) "imaps" else "imap"
+    val session = Session.getInstance(props(a.imap, proto, idle).oauth(a, proto))
+    return signedIn(a, tokens) { secret -> (session.getStore(proto) as IMAPStore).apply { connect(a.imap.host, a.imap.port, a.user, secret) } }
+}
+
+internal fun <T> transport(a: Account, tokens: TokenSource, block: (Transport) -> T): T {
     val proto = if (a.smtp.security == Security.SSL) "smtps" else "smtp"
-    val session = Session.getInstance(props(a.smtp, proto).apply { put("mail.$proto.auth", "true") })
-    val t = session.getTransport(proto)
-    try { t.connect(a.smtp.host, a.smtp.port, a.user, a.password); return block(t) } finally { try { t.close() } catch (_: Exception) {} }
+    val session = Session.getInstance(props(a.smtp, proto).oauth(a, proto).apply { put("mail.$proto.auth", "true") })
+    val t = signedIn(a, tokens) { secret -> session.getTransport(proto).apply { connect(a.smtp.host, a.smtp.port, a.user, secret) } }
+    try { return block(t) } finally { try { t.close() } catch (_: Exception) {} }
 }
 
 /** Une connexion IMAP, utilisée par une seule tâche à la fois. */
-private class Conn(val acc: Account) {
+private class Conn(val acc: Account, val tokens: TokenSource) {
     private val mutex = Mutex()
     private var store: IMAPStore? = null
     suspend fun <T> use(block: suspend (IMAPStore) -> T): T = mutex.withLock {
         withContext(Dispatchers.IO) {
-            val s = store?.takeIf { try { it.isConnected } catch (e: Exception) { false } } ?: openStore(acc).also { store = it }
+            val s = store?.takeIf { try { it.isConnected } catch (e: Exception) { false } } ?: openStore(acc, tokens).also { store = it }
             try { block(s) } catch (e: Throwable) {
                 if (e !is CancellationException) { try { s.close() } catch (_: Exception) {}; store = null }
                 throw e
@@ -72,19 +83,19 @@ private class Conn(val acc: Account) {
     fun close() { val s = store; store = null; try { s?.close() } catch (_: Exception) {} }
 }
 
-class Engine(private val db: Db, private val filesDir: File) {
+class Engine(private val db: Db, private val filesDir: File, private val tokens: TokenSource) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val status = MutableStateFlow<Map<Long, Status>>(emptyMap())
     /** Nouveaux messages arrivés dans une boîte de réception. */
     var onNewMail: (Account, List<Long>) -> Unit = { _, _ -> }
 
-    private class Link(val acc: Account) { val sync = Conn(acc); val ui = Conn(acc); val opening = Mutex(); val ops = Mutex() }
+    private class Link(val acc: Account, tokens: TokenSource) { val sync = Conn(acc, tokens); val ui = Conn(acc, tokens); val opening = Mutex(); val ops = Mutex() }
     private val links = ConcurrentHashMap<Long, Link>()
     private val recent = ConcurrentHashMap<String, Long>()
     private var watchers: Job? = null
 
     private fun link(a: Account): Link = links.compute(a.id) { _, old ->
-        if (old != null && old.acc.copy(position = 0) == a.copy(position = 0)) old else { old?.let { scope.launch { it.sync.close(); it.ui.close() } }; Link(a) }
+        if (old != null && old.acc.copy(position = 0) == a.copy(position = 0)) old else { old?.let { scope.launch { it.sync.close(); it.ui.close() } }; Link(a, tokens) }
     }!!
 
     fun forget(id: Long) { links.remove(id)?.let { scope.launch { it.sync.close(); it.ui.close() } }; status.update { it - id } }
@@ -98,8 +109,8 @@ class Engine(private val db: Db, private val filesDir: File) {
 
     /** Vérifie les deux serveurs avant d'enregistrer un compte. */
     suspend fun check(a: Account) = withContext(Dispatchers.IO) {
-        try { openStore(a).close() } catch (e: Exception) { throw Exception("Réception (IMAP) : " + explain(e), e) }
-        try { transport(a) {} } catch (e: Exception) { throw Exception("Envoi (SMTP) : " + explain(e), e) }
+        try { openStore(a, tokens).close() } catch (e: Exception) { throw Exception("Réception (IMAP) : " + explain(e), e) }
+        try { transport(a, tokens) {} } catch (e: Exception) { throw Exception("Envoi (SMTP) : " + explain(e), e) }
     }
 
     // --- Synchronisation ---
@@ -323,7 +334,7 @@ class Engine(private val db: Db, private val filesDir: File) {
         val m = Mime.build(o)
         val rcpt = m.allRecipients ?: throw Exception("Aucun destinataire")
         m.removeHeader("Bcc")
-        try { transport(o.account) { it.sendMessage(m, rcpt) } } catch (e: Exception) { throw Exception(explain(e), e) }
+        try { transport(o.account, tokens) { it.sendMessage(m, rcpt) } } catch (e: Exception) { throw Exception(explain(e), e) }
         // L'email est parti : une erreur de rangement ne doit plus faire croire le contraire
         scope.launch {
             tracked(o.account.id) {
@@ -367,7 +378,7 @@ class Engine(private val db: Db, private val filesDir: File) {
     fun unwatch() { watchers?.cancel(); watchers = null }
 
     private suspend fun idle(a: Account) = coroutineScope {
-        val store = openStore(a, idle = true)
+        val store = openStore(a, tokens, idle = true)
         val closer = launch { try { awaitCancellation() } finally { withContext(NonCancellable + Dispatchers.IO) { try { store.close() } catch (_: Exception) {} } } }
         try {
             if (!store.hasCapability("IDLE")) { delay(60_000); launch { syncAccount(a, false) }; return@coroutineScope }
