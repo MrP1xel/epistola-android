@@ -28,7 +28,7 @@ class Prefs(ctx: Context) {
     var folderWidth by int("folder-list-pane-width", 260)
     var listWidth by int("conversation-list-pane-width", 380)
     /** Compte choisi sur un téléphone : 0 pour tous, -1 tant que rien n'est choisi. */
-    var phoneAccount by int("phone-account", -1)
+    var phoneAccount by int("phone-account-id", -1)
     var logos by bool("load-sender-logos", true)
     var remoteImages by bool("load-remote-images", false)
     var embedMedia by bool("embed-media", true)
