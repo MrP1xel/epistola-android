@@ -4,13 +4,13 @@ package io.github.mrp1xel.epistola
 import android.accounts.AccountManager
 import android.accounts.AuthenticatorException
 import android.accounts.OperationCanceledException
-import android.app.Activity
 import android.content.Context
 import android.content.Intent
-import android.os.Bundle
+import androidx.core.os.BundleCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import java.util.concurrent.TimeUnit
 import android.accounts.Account as DeviceAccount
 
 /** Fournit un jeton de connexion ; le second argument est un jeton que le serveur vient de refuser. */
@@ -27,10 +27,27 @@ class DeviceAccounts(ctx: Context) : TokenSource {
 
     fun chooser(): Intent = AccountManager.newChooseAccountIntent(null, null, null, null, null, null, null)
 
-    /** Demande l'accès à la boîte Gmail ; Google affiche au besoin sa fenêtre d'autorisation. */
-    suspend fun authorize(activity: Activity, user: String) = withContext(Dispatchers.IO) {
-        token { manager.getAuthToken(DeviceAccount(user, GOOGLE), SCOPE, null as Bundle?, activity, null, null).result.getString(AccountManager.KEY_AUTHTOKEN) }
-        Unit
+    /**
+     * Demande l'accès à la boîte Gmail. [consent] affiche la fenêtre d'autorisation de Google et rend la main à sa fermeture.
+     * On redemande ensuite le jeton : Google ne prévient pas toujours Android que l'accord est donné, et l'attendre bloquerait sans fin.
+     */
+    suspend fun authorize(user: String, consent: suspend (Intent) -> Unit) {
+        val window = request(user) ?: return
+        consent(window)
+        if (request(user) != null) throw SignInException("L'accès à Gmail n'a pas été autorisé")
+    }
+
+    /** Rend la fenêtre d'autorisation à afficher, ou null si l'accès est déjà accordé. */
+    private suspend fun request(user: String): Intent? = withContext(Dispatchers.IO) {
+        var window: Intent? = null
+        token {
+            val r = manager.getAuthToken(DeviceAccount(user, GOOGLE), SCOPE, null, false, null, null).getResult(30, TimeUnit.SECONDS)
+            window = BundleCompat.getParcelable(r, AccountManager.KEY_INTENT, Intent::class.java)
+            // Dans une autre tâche, Android annoncerait la fermeture de la fenêtre dès son ouverture
+            window?.apply { flags = flags and Intent.FLAG_ACTIVITY_NEW_TASK.inv() }
+            r.getString(AccountManager.KEY_AUTHTOKEN) ?: if (window != null) "" else null
+        }
+        window
     }
 
     override fun invoke(a: Account, refused: String?): String {
@@ -40,7 +57,7 @@ class DeviceAccounts(ctx: Context) : TokenSource {
 
     private fun token(get: () -> String?): String = try {
         get() ?: throw SignInException("Accès à Gmail à autoriser de nouveau : ouvrez ce compte dans les Préférences")
-    } catch (e: OperationCanceledException) { throw SignInException("Connexion avec Google annulée", e)
+    } catch (e: OperationCanceledException) { throw SignInException("Google n'a pas répondu à temps. Réessayez", e)
     } catch (e: AuthenticatorException) { throw SignInException(explainGoogle(e.message), e)
     } catch (e: SecurityException) { throw SignInException("Ce compte Google n'est plus accessible : ajoutez-le de nouveau depuis les Préférences", e)
     } catch (e: IOException) { throw SignInException("Google ne répond pas. Vérifiez la connexion Internet", e) }

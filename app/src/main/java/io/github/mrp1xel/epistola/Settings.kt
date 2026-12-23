@@ -2,7 +2,6 @@
 package io.github.mrp1xel.epistola
 
 import android.accounts.AccountManager
-import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -41,6 +40,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -161,13 +161,16 @@ private val providers = listOf(
     var hint by remember { mutableStateOf<String?>(null) }
     val gmail = providers[0]
     val provider = providers.firstOrNull { domain in it.domains } ?: gmail.takeIf { picked != null && email.trim() == picked }
-    val activity = LocalActivity.current
+    val consent = remember { arrayOfNulls<CompletableDeferred<Unit>>(1) }
+    val showConsent = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { consent[0]?.complete(Unit) }
 
     suspend fun save() {
         val e = email.trim()
         busy = true; error = null
         try {
-            if (auth.isNotEmpty()) ctx.app.deviceAccounts.authorize(activity ?: return, a?.user ?: e)
+            if (auth.isNotEmpty()) ctx.app.deviceAccounts.authorize(a?.user ?: e) { window ->
+                val closed = CompletableDeferred<Unit>(); consent[0] = closed; showConsent.launch(window); closed.await()
+            }
             // Google affiche ses mots de passe d'application avec des espaces, qui n'en font pas partie
             val pw = if (auth.isNotEmpty()) "" else if (provider === gmail) password.replace(" ", "") else password
             val google = auth.isNotEmpty() && a == null
